@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { EngineOption, Health, JobInfo } from '../lib/api';
+import type { EngineOption, Health, JobInfo, Suggestion, SuggestResult } from '../lib/api';
 import { getApiBase, setApiBase } from '../lib/api';
 import { CheckerProgress } from './Checker';
 import { IconAlert, IconCheck, IconChevronDown, IconLock, IconSparkles, IconWand } from './Icons';
@@ -27,6 +27,8 @@ type Props = {
   onSelectEngine: (engineId: string) => void;
   onSelectModel: (model: string) => void;
   hasImage: boolean;
+  /** Ideas for the current photo: null while they load (or with no photo). */
+  ideas: SuggestResult | null;
   job: JobState;
   onSubmit: (request: EditRequest) => void;
   onCancel: () => void;
@@ -34,7 +36,7 @@ type Props = {
 };
 
 // Background and outfit edits keep the face; edits to the face itself must not.
-const SUGGESTIONS: { text: string; lock: boolean }[] = [
+const SUGGESTIONS: Suggestion[] = [
   { text: '把背景换成海边日落，人物保持不变', lock: true },
   { text: '换成纯白色的证件照背景', lock: true },
   { text: '把衣服换成白衬衫', lock: true },
@@ -79,6 +81,7 @@ export function EditPanel({
   onSelectEngine,
   onSelectModel,
   hasImage,
+  ideas,
   job,
   onSubmit,
   onCancel,
@@ -99,6 +102,10 @@ export function EditPanel({
   const seedWorks = selectedEngine ? selectedEngine.supports_seed : health?.supports_seed !== false;
   const activeDetail = selectedEngine?.detail ?? health?.detail;
   const subModels = selectedEngine?.models && selectedEngine.models.length > 1 ? selectedEngine.models : [];
+
+  const fromModel = ideas?.source === 'gemini';
+  const chips = fromModel ? ideas.suggestions : SUGGESTIONS;
+  const ideasLoading = hasImage && ideas === null;
 
   const canSubmit = hasImage && activeReady && !running && prompt.trim().length > 0;
 
@@ -264,11 +271,13 @@ export function EditPanel({
       {/* Curated Prompt Suggestions */}
       <div className="chips-block">
         <div className="section-head">
-          <span className="section-title">常用指令灵感</span>
-          <span className="note">点击自动填入</span>
+          <span className="section-title">{fromModel ? '为这张照片推荐' : '常用指令灵感'}</span>
+          <span className="note" aria-live="polite">
+            {ideasLoading ? '正在看照片，生成推荐…' : '点击自动填入'}
+          </span>
         </div>
-        <div className="chips" role="group" aria-label="常用指令">
-          {SUGGESTIONS.map((s, idx) => (
+        <div className="chips" role="group" aria-label="推荐指令" aria-busy={ideasLoading}>
+          {chips.map((s, idx) => (
             <button
               key={s.text}
               id={`suggestion-chip-${idx}`}

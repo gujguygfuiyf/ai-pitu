@@ -18,12 +18,12 @@ import {
   IconWand,
 } from './components/Icons';
 import { Stage, type StageBackdrop } from './components/Stage';
-import { getHealth, runEdit, type EngineOption, type Health } from './lib/api';
+import { getHealth, getSuggestions, runEdit, type EngineOption, type Health, type SuggestResult } from './lib/api';
 import { ZERO_PARAMS, isZero, type BeautyParams } from './lib/beauty/params';
 import { BeautyRenderer } from './lib/beauty/renderer';
 import { detectFaces } from './lib/faceDetector';
 import { pasteOriginalFaces } from './lib/facePaste';
-import { blobToCanvas, canvasToBlob, cloneCanvas, downloadBlob, thumbnail } from './lib/image';
+import { blobToCanvas, canvasToBlob, cloneCanvas, createCanvas, downloadBlob, thumbnail } from './lib/image';
 import type { Face } from './lib/landmarks';
 
 /** One saved state of the photo. `faces`: undefined = not detected yet, null = detection failed. */
@@ -193,6 +193,25 @@ export default function App() {
       })
       .finally(() => detecting.current.delete(v.id));
   }, [current, patchVersion]);
+
+  // Edit ideas written for the photo on screen; null while loading. Cached per version.
+  const [ideas, setIdeas] = useState<Record<string, SuggestResult>>({});
+  const ideasRequested = useRef(new Set<string>());
+  useEffect(() => {
+    if (!current || ideasRequested.current.has(current.id)) return;
+    const v = current;
+    ideasRequested.current.add(v.id);
+    const scale = Math.min(1, 768 / Math.max(v.canvas.width, v.canvas.height));
+    const small = createCanvas(Math.round(v.canvas.width * scale), Math.round(v.canvas.height * scale));
+    small.getContext('2d')?.drawImage(v.canvas, 0, 0, small.width, small.height);
+    canvasToBlob(small, 'image/jpeg', 0.85)
+      .then((blob) => getSuggestions(blob))
+      .then((result) => setIdeas((all) => ({ ...all, [v.id]: result })))
+      .catch(() => {
+        ideasRequested.current.delete(v.id); // backend unreachable: try again next time this photo shows
+      });
+  }, [current]);
+  const currentIdeas = current ? (ideas[current.id] ?? null) : null;
 
   const faceStatus: FaceStatus = !current
     ? { kind: 'idle' }
@@ -408,6 +427,7 @@ export default function App() {
         controller.signal,
         engine,
         model,
+        Array.isArray(source.faces) && source.faces.length > 0,
       );
       let canvas = await blobToCanvas(blob);
       let faces: Face[] | undefined;
@@ -746,6 +766,7 @@ export default function App() {
                 onSelectEngine={handleSelectEngine}
                 onSelectModel={handleSelectModel}
                 hasImage={Boolean(current)}
+                ideas={currentIdeas}
                 job={job}
                 onSubmit={(r) => void startEdit(r)}
                 onCancel={() => abortRef.current?.abort()}

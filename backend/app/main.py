@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from .config import Settings, load_settings
 from .engines import create_engines, engine_info, engine_models
 from .jobs import JobManager
+from .suggest import Suggester, with_identity_guard
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -44,17 +45,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     default_engine_id, engines = create_engines(settings)
     primary = engines[default_engine_id]
     jobs = JobManager(engines, default_engine=default_engine_id)
+    suggester = Suggester(settings.gemini_api_key, settings.gemini_suggest_model, settings.gemini_base_url)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         for eng in engines.values():
             await eng.startup()
+        await suggester.startup()
         await jobs.start()
         logging.getLogger("aipitu").info(
             "engines=%s default=%s ready on port %s", list(engines.keys()), default_engine_id, settings.port
         )
         yield
         await jobs.stop()
+        await suggester.shutdown()
         for eng in engines.values():
             await eng.shutdown()
 
@@ -105,6 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         seed: int | None = Form(None),
         engine: str | None = Form(None),
         model: str | None = Form(None),
+        has_face: bool = Form(False),
     ):
         prompt = prompt.strip()
         if not prompt:
@@ -120,8 +125,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         img = decode_image(data, settings.max_side)
         if seed is None or seed < 0:
             seed = random.randint(0, 2**31 - 1)
-        job = jobs.submit(img, prompt, seed, engine=chosen_engine, model=model)
+        job = jobs.submit(img, with_identity_guard(prompt, has_face), seed, engine=chosen_engine, model=model)
         return jobs.public(job)
+
+    @app.post("/api/suggest")
+    async def suggest(image: UploadFile = File(...)):
+        data = await image.read(settings.max_upload_mb * 1024 * 1024 + 1)
+        if len(data) > settings.max_upload_mb * 1024 * 1024:
+            raise HTTPException(status_code=413, detail=f"图片超过 {settings.max_upload_mb} MB")
+        return await suggester.suggest(decode_image(data, 1024))
 
     @app.get("/api/jobs/{job_id}")
     async def job_status(job_id: str):

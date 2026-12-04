@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,6 +53,8 @@ class CloudState:
     # gemini behaviour: "ok" | "thought_then_image" | "blocked_prompt" | "image_safety" | "quota" | "bad_key"
     gemini_mode: str = "ok"
     gemini_output_size: tuple[int, int] | None = None
+    # raw text answer to suggestion requests (None = four good suggestions)
+    gemini_suggest_text: str | None = None
     # minimax behaviour: "ok" | "url" | "plan_unsupported" | "sensitive_prompt" | "unsafe_output"
     minimax_mode: str = "ok"
     # the site the good key belongs to, for requests sent to /{site}/v1/images/edits
@@ -201,6 +204,15 @@ def create_fake_cloud(state: CloudState) -> FastAPI:
                 {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}},
                 status_code=400,
             )
+        if (body.get("generationConfig") or {}).get("responseMimeType") == "application/json":
+            # a suggestion request from app/suggest.py
+            text = state.gemini_suggest_text or json.dumps({"suggestions": [
+                {"text": "把草地换成雪地", "keep_face": True},
+                {"text": "去掉右边的自行车", "keep_face": True},
+                {"text": "给她戴上一顶草帽", "keep_face": False},
+                {"text": "改成胶片电影色调", "keep_face": False},
+            ]}, ensure_ascii=False)
+            return {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}]}
         if state.gemini_mode == "quota":
             return JSONResponse(
                 {"error": {"code": 429, "message": "You exceeded your current quota.", "status": "RESOURCE_EXHAUSTED"}},

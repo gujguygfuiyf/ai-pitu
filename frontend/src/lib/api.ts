@@ -97,6 +97,7 @@ export function submitEdit(
   seed?: number,
   engine?: string,
   model?: string,
+  hasFace = false,
 ): Promise<JobInfo> {
   const form = new FormData();
   form.append('image', image, 'photo.jpg');
@@ -104,7 +105,24 @@ export function submitEdit(
   if (seed !== undefined && Number.isFinite(seed)) form.append('seed', String(seed));
   if (engine) form.append('engine', engine);
   if (model) form.append('model', model);
+  if (hasFace) form.append('has_face', 'true');
   return request<JobInfo>('/api/edit', { method: 'POST', body: form });
+}
+
+/** An edit instruction offered as a chip; `lock` turns on 锁定五官 when picked. */
+export type Suggestion = { text: string; lock: boolean };
+
+export type SuggestResult = {
+  suggestions: Suggestion[];
+  source: 'gemini' | 'fallback';
+  reason?: string;
+};
+
+/** Instructions written for this photo by the backend's small Gemini model (or the fixed list). */
+export function getSuggestions(image: Blob, signal?: AbortSignal): Promise<SuggestResult> {
+  const form = new FormData();
+  form.append('image', image, 'photo.jpg');
+  return request<SuggestResult>('/api/suggest', { method: 'POST', body: form, signal });
 }
 
 export function getJob(id: string): Promise<JobInfo> {
@@ -128,8 +146,9 @@ export async function runEdit(
   signal: AbortSignal,
   engine?: string,
   model?: string,
+  hasFace = false,
 ): Promise<{ job: JobInfo; blob: Blob }> {
-  let job = await submitEdit(image, prompt, seed, engine, model);
+  let job = await submitEdit(image, prompt, seed, engine, model, hasFace);
   onUpdate(job);
   let failures = 0;
   while (job.status === 'queued' || job.status === 'running') {
