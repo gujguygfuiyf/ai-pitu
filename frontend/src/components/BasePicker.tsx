@@ -66,8 +66,8 @@ export function BasePicker({ options, initialId, prompt, maxRefs, engineLabel, o
         <div className="base-picker-tip">
           {maxRefs > 0 ? (
             <>
-              <strong>改得不满意？</strong>选改坏的那张作为“要改的”，再勾上原图或之前满意的版本作“参考”，
-              然后在下面的指令里用版本编号写清哪里不好。{example}
+              <strong>改得不满意？</strong>选改坏的那张作为“要改的”，再勾上原图或之前满意的版本作“参考”（最多 {maxRefs}{' '}
+              张），然后在下面的指令里用版本编号写清哪里不好。{example}
             </>
           ) : (
             <>
@@ -110,6 +110,12 @@ export function BasePicker({ options, initialId, prompt, maxRefs, engineLabel, o
             );
           })}
         </div>
+
+        {refIds.length > 5 && (
+          <p className="base-picker-warn" role="status">
+            已勾选 {refIds.length} 张参考图。参考的人物太多时，模型不一定每个人都能还原得像；只想修一处的话，勾最相关的一两张效果更好。
+          </p>
+        )}
 
         <label className="base-picker-prompt">
           <span>指令（可以在这里补充哪里不好）</span>

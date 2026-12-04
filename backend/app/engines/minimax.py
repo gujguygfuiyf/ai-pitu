@@ -34,7 +34,7 @@ import httpx
 from PIL import Image
 
 from .base import EngineError, ProgressFn, size_within
-from .cloud_common import ProgressRamp, data_uri, decode_image, download_image, encode_jpeg, missing_key, target_area
+from .cloud_common import REF_AREA, ProgressRamp, data_uri, decode_image, download_image, encode_jpeg, missing_key, target_area
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ class MiniMaxEngine:
     label = SERVICE
     remote = True
     supports_seed = False
-    max_refs = 4
+    max_refs = 15  # MiniMax takes up to 16 pictures in one request
     available_models = (
         "MiniMax-H3-Image",
         "MiniMax-H3-Image-Highspeed",
@@ -184,7 +184,11 @@ class MiniMaxEngine:
         return {
             "model": active_model,
             "prompt": prompt,
-            "images": [{"image_url": data_uri(encode_jpeg(img, area))} for img in [image, *(refs or [])]],
+            # references are billed per input-image token, so they go at about half the area
+            "images": [
+                {"image_url": data_uri(encode_jpeg(img, a))}
+                for img, a in [(image, area), *((ref, REF_AREA) for ref in refs or [])]
+            ],
             "n": 1,
             "size": f"{width}x{height}",  # default would be 4K; keep the photo's ratio at ~1 MP
             "response_format": "b64_json",
