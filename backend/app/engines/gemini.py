@@ -97,9 +97,9 @@ class GeminiEngine:
     remote = True
     supports_seed = False
     available_models = (
-        "gemini-nano-banana-2.1",
-        "gemini-3.1-flash-image",
-        "gemini-3-pro-image",
+        "gemini-3-pro-image",  # Nano Banana Pro: best quality
+        "gemini-3.1-flash-image",  # Nano Banana 2: faster, about half the price
+        "gemini-3.1-flash-lite-image",  # Nano Banana 2 Lite: cheapest
     )
 
     def __init__(

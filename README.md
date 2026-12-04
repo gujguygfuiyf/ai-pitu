@@ -72,9 +72,9 @@ API Key 只放在后端的 `.env` 里，浏览器拿不到。`.env` 已经写进
 | 阿里云百炼 | `ENGINE=dashscope` | `qwen-image-3.0-pro` | 0.25 元（北京、法兰克福等），新加坡 0.30 元；3.0 系列另收输入图 0.02 元 | 中文指令；以后做国内产品；同一个 Key 能换多个 Qwen 模型 |
 | | | `qwen-image-2.1-turbo` | 0.10 元（新加坡 0.11 元） | 最便宜、最快，先试效果 |
 | fal.ai | `ENGINE=fal` | `fal-ai/qwen-image-edit-2511` | $0.03／百万像素，即每张约 $0.03 | 和本机方案同一个开源模型，结果可以对照；也能换 fal 上的其他模型 |
-| Google Gemini | `ENGINE=gemini` | `gemini-nano-banana-2.1` | 约 $0.034（这个价格来自第三方报道，Google 价格页上我没查到这一项） | 换装、换背景时人物一致性强 |
-| | | `gemini-3.1-flash-image` | $0.067 | |
-| | | `gemini-3-pro-image` | $0.134 | 最复杂的编辑 |
+| Google Gemini | `ENGINE=gemini` | `gemini-3-pro-image`（Nano Banana Pro，默认） | $0.134 | 画质最好，最复杂的编辑；换装、换背景时人物一致性强 |
+| | | `gemini-3.1-flash-image`（Nano Banana 2） | $0.067 | 更快、更便宜 |
+| | | `gemini-3.1-flash-lite-image`（Nano Banana 2 Lite） | 最便宜 | 只支持 1K，不擅长多轮编辑 |
 | MiniMax | `ENGINE=minimax` | `MiniMax-H3-Image` | 约 $0.027（官方按 token 计费的估算，随指令长度浮动）；Token Plan 套餐的 Key 也能用，见下 | 已有 MiniMax 账号；评测说人像皮肤质感自然、不过度磨皮 |
 | | | `MiniMax-H3-Image-Highspeed` | 约 $0.045 | 更快 |
 
@@ -183,7 +183,7 @@ cd frontend && npm run test:render      # 19 项检查，在无头 Chrome 里跑
 - MiniMax 已经用真实 Key 跑通（见上文）。百炼、fal、Gemini 还只对着按文档做的假服务测试过，第一次接真服务时，留意后端日志和界面上的报错。
 - 「为这张照片推荐」：上传照片后，后端把缩小到 768 像素的照片发给 `GEMINI_SUGGEST_MODEL`（默认 `gemini-3.1-flash-lite`），让它写 4 条针对这张照片的改图指令，并标出哪些该开「锁定五官」。同一张照片只问一次。没有 `GEMINI_API_KEY`、Key 无效或调用失败时，界面显示固定推荐。
 - 照片里识别到人脸时，后端会在指令后面加一句「除了上面要求的改动，人物的长相和身份保持不变」，减少改完不像本人的情况。用户写的指令本身原样发送，不再让模型改写（MiniMax 会自己改写）。
-- Gemini 的默认模型 `gemini-nano-banana-2.1` 是 Google 文档推荐的新模型。如果你的账号报"找不到模型"，把 `GEMINI_MODEL` 换成 `gemini-3.1-flash-image`。
+- Gemini 默认用画质最好的 Nano Banana Pro（`gemini-3-pro-image`），每张约是 Nano Banana 2 的两倍价钱。想省钱就把 `GEMINI_MODEL` 换成 `gemini-3.1-flash-image`，或者在界面里切换。
 - 美颜参数目前是在合成人脸上验证的。拿到真实照片后，磨皮强度、美白曲线、瘦脸幅度可能还要再调。
 - MediaPipe 用的是近距离人脸模型，适合自拍和半身照；合影里很小的脸可能识别不到。
 - 瘦脸和大眼最多作用于最大的两张脸。

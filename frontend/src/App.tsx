@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { BeautyPanel, type FaceStatus } from './components/BeautyPanel';
 import { CheckerMark } from './components/Checker';
 import { DropZone, type SamplePortrait } from './components/DropZone';
+import { BasePicker } from './components/BasePicker';
 import { EditPanel, formatJobStatus, type EditRequest, type JobState } from './components/EditPanel';
 import { HistoryStrip } from './components/HistoryStrip';
 import {
@@ -102,6 +103,8 @@ export default function App() {
   const [job, setJob] = useState<JobState>({ kind: 'idle' });
   const [stageTick, setStageTick] = useState(() => Date.now());
   const [toast, setToast] = useState<ToastState | null>(null);
+  // An edit waiting for the user to pick which version it starts from.
+  const [pendingEdit, setPendingEdit] = useState<EditRequest | null>(null);
 
   const rendererRef = useRef<BeautyRenderer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -410,9 +413,15 @@ export default function App() {
   };
 
   // ------------------------------------------------------------ one-sentence edit
-  const startEdit = async ({ prompt, seed, lockFeatures, engine, model }: EditRequest) => {
+  // With more than one version, ask which one to edit before starting.
+  const requestEdit = (r: EditRequest) => {
     if (!current) return;
-    const source = current;
+    if (versions.length > 1) setPendingEdit(r);
+    else void startEdit(r, current);
+  };
+
+  const startEdit = async ({ prompt, seed, lockFeatures, engine, model }: EditRequest, source: Version) => {
+    if (source.id !== current?.id) setCurrentId(source.id);
     const usedEngine = engines.find((e) => e.id === engine) ?? selectedEngine;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -768,13 +777,28 @@ export default function App() {
                 hasImage={Boolean(current)}
                 ideas={currentIdeas}
                 job={job}
-                onSubmit={(r) => void startEdit(r)}
+                onSubmit={requestEdit}
                 onCancel={() => abortRef.current?.abort()}
                 onBackendChange={() => void refreshHealth()}
               />
             </section>
           </aside>
         </div>
+      )}
+
+      {pendingEdit && current && (
+        <BasePicker
+          options={versions}
+          initialId={current.id}
+          prompt={pendingEdit.prompt}
+          onCancel={() => setPendingEdit(null)}
+          onConfirm={(id) => {
+            const source = versions.find((v) => v.id === id);
+            const request = pendingEdit;
+            setPendingEdit(null);
+            if (source) void startEdit(request, source);
+          }}
+        />
       )}
 
       <input

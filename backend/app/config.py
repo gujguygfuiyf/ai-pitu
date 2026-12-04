@@ -160,7 +160,7 @@ def load_settings() -> Settings:
         fal_image_field=_str("FAL_IMAGE_FIELD", ""),
         fal_extra_args=_str("FAL_EXTRA_ARGS", ""),
         gemini_api_key=_str("GEMINI_API_KEY", ""),
-        gemini_model=_str("GEMINI_MODEL", "gemini-nano-banana-2.1"),
+        gemini_model=_str("GEMINI_MODEL", "gemini-3-pro-image"),
         gemini_base_url=_str("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com").rstrip("/"),
         # cheap text model that writes edit suggestions for each photo; empty turns it off
         gemini_suggest_model=_str("GEMINI_SUGGEST_MODEL", "gemini-3.1-flash-lite"),

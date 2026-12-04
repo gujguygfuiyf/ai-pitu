@@ -56,9 +56,9 @@ const ENGINE_SUBTITLE: Record<string, string> = {
 };
 
 const MODEL_HINT: Record<string, string> = {
-  'gemini-nano-banana-2.1': 'Nano Banana 2.1（推荐默认）',
-  'gemini-3.1-flash-image': 'Gemini 3.1 Flash（高速备选）',
-  'gemini-3-pro-image': 'Gemini 3 Pro（高精复杂编辑）',
+  'gemini-3-pro-image': 'Nano Banana Pro（画质最好，默认）',
+  'gemini-3.1-flash-image': 'Nano Banana 2（更快、更便宜）',
+  'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite（最便宜）',
   'MiniMax-H3-Image': 'MiniMax H3（标准画质）',
   'MiniMax-H3-Image-Highspeed': 'MiniMax H3 Highspeed（更快）',
 };
