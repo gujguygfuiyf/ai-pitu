@@ -2650,3 +2650,13 @@ input[type='range']:disabled {
   color: var(--ink-tertiary);
   font-size: 12.5px;
 }
+
+.base-picker-warn {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
