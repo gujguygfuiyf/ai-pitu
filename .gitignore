@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+backend/.env
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/public/mediapipe/
+frontend/public/models/*.task
+frontend/tests/output/
+
+.DS_Store

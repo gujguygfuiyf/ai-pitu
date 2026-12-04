@@ -1,0 +1,784 @@
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { BeautyPanel, type FaceStatus } from './components/BeautyPanel';
+import { CheckerMark } from './components/Checker';
+import { DropZone, type SamplePortrait } from './components/DropZone';
+import { EditPanel, formatJobStatus, type EditRequest, type JobState } from './components/EditPanel';
+import { HistoryStrip } from './components/HistoryStrip';
+import {
+  IconAlert,
+  IconCheck,
+  IconChevronDown,
+  IconDownload,
+  IconImage,
+  IconMoon,
+  IconRedo,
+  IconSparkles,
+  IconSun,
+  IconUndo,
+  IconWand,
+} from './components/Icons';
+import { Stage, type StageBackdrop } from './components/Stage';
+import { getHealth, runEdit, type EngineOption, type Health } from './lib/api';
+import { ZERO_PARAMS, isZero, type BeautyParams } from './lib/beauty/params';
+import { BeautyRenderer } from './lib/beauty/renderer';
+import { detectFaces } from './lib/faceDetector';
+import { pasteOriginalFaces } from './lib/facePaste';
+import { blobToCanvas, canvasToBlob, cloneCanvas, downloadBlob, thumbnail } from './lib/image';
+import type { Face } from './lib/landmarks';
+
+/** One saved state of the photo. `faces`: undefined = not detected yet, null = detection failed. */
+type Version = {
+  id: string;
+  label: string;
+  note?: string;
+  canvas: HTMLCanvasElement;
+  thumb: string;
+  parentId: string | null;
+  faces?: Face[] | null;
+};
+
+type Tab = 'beauty' | 'edit';
+type Theme = 'light' | 'dark';
+type ToastState = { text: string; kind: 'ok' | 'error' };
+
+// Fallback names; the backend normally sends its own `label`.
+const ENGINE_NAMES: Record<string, string> = {
+  mock: '模拟模式',
+  comfyui: '本机 ComfyUI',
+  diffusers: 'diffusers',
+  dashscope: '阿里云百炼',
+  fal: 'fal.ai',
+  gemini: 'Google Gemini',
+  minimax: 'MiniMax',
+};
+
+const THEME_STORAGE_KEY = 'aipitu.theme';
+const ENGINE_STORAGE_KEY = 'aipitu.engine';
+
+function getInitialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function getInitialEngine(): string {
+  try {
+    return localStorage.getItem(ENGINE_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+let counter = 0;
+function makeVersion(canvas: HTMLCanvasElement, label: string, parentId: string | null, note?: string): Version {
+  counter += 1;
+  return { id: `v${counter}`, label, note, canvas, thumb: thumbnail(canvas), parentId };
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export default function App() {
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [selectedEngineId, setSelectedEngineId] = useState<string>(getInitialEngine);
+  const [modelByEngine, setModelByEngine] = useState<Record<string, string>>({});
+  const [backdrop, setBackdrop] = useState<StageBackdrop>('neutral');
+  const [compareTarget, setCompareTarget] = useState<'parent' | 'original'>('parent');
+  const [versions, setVersions] = useState<Version[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('beauty');
+  const [params, setParams] = useState<BeautyParams>(ZERO_PARAMS);
+  const [faceError, setFaceError] = useState('');
+  const [rendererError, setRendererError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
+  const [workspaceDragOver, setWorkspaceDragOver] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [job, setJob] = useState<JobState>({ kind: 'idle' });
+  const [stageTick, setStageTick] = useState(() => Date.now());
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const rendererRef = useRef<BeautyRenderer | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const detecting = useRef(new Set<string>());
+  const fileInput = useRef<HTMLInputElement>(null);
+  const exportWrapRef = useRef<HTMLDivElement>(null);
+
+  const currentIndex = versions.findIndex((v) => v.id === currentId);
+  const current = currentIndex >= 0 ? versions[currentIndex] : null;
+  const original = versions.length > 0 ? versions[0] : null;
+  const parent = current?.parentId ? (versions.find((v) => v.id === current.parentId) ?? null) : null;
+  const canUndo = currentIndex > 0;
+  const canRedo = currentIndex >= 0 && currentIndex < versions.length - 1;
+
+  // ------------------------------------------------------------ theme
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  // Close export popover on outside click / Escape
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (exportWrapRef.current && !exportWrapRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  // Smooth timer tick for stage processing veil
+  useEffect(() => {
+    if (job.kind !== 'running') return;
+    setStageTick(Date.now());
+    const id = setInterval(() => setStageTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [job.kind]);
+
+  // ------------------------------------------------------------ backend
+  const refreshHealth = useCallback(async () => {
+    try {
+      setHealth(await getHealth());
+      setHealthError(null);
+    } catch (err) {
+      setHealth(null);
+      setHealthError(message(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHealth();
+    const timer = setInterval(refreshHealth, 8000);
+    return () => clearInterval(timer);
+  }, [refreshHealth]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  // ------------------------------------------------------------ versions + faces
+  const patchVersion = useCallback((id: string, patch: Partial<Version>) => {
+    setVersions((list) => list.map((v) => (v.id === id ? { ...v, ...patch } : v)));
+  }, []);
+
+  useEffect(() => {
+    if (!current || current.faces !== undefined || detecting.current.has(current.id)) return;
+    const v = current;
+    detecting.current.add(v.id);
+    detectFaces(v.canvas)
+      .then((faces) => patchVersion(v.id, { faces }))
+      .catch((err) => {
+        setFaceError(message(err));
+        patchVersion(v.id, { faces: null });
+      })
+      .finally(() => detecting.current.delete(v.id));
+  }, [current, patchVersion]);
+
+  const faceStatus: FaceStatus = !current
+    ? { kind: 'idle' }
+    : current.faces === undefined
+      ? { kind: 'detecting' }
+      : current.faces === null
+        ? { kind: 'error', message: faceError || '人脸识别失败' }
+        : { kind: 'found', count: current.faces.length };
+
+  const selectVersion = useCallback((id: string) => {
+    setCurrentId(id);
+    setParams(ZERO_PARAMS);
+  }, []);
+
+  // Keyboard Undo / Redo across version filmstrip
+  useEffect(() => {
+    if (versions.length <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
+      if (e.shiftKey) {
+        if (canRedo) {
+          e.preventDefault();
+          selectVersion(versions[currentIndex + 1].id);
+        }
+      } else if (canUndo) {
+        e.preventDefault();
+        selectVersion(versions[currentIndex - 1].id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [versions, currentIndex, canUndo, canRedo, selectVersion]);
+
+  // ------------------------------------------------------------ beauty renderer
+  const getRenderer = useCallback((): BeautyRenderer | null => {
+    if (rendererRef.current) return rendererRef.current;
+    try {
+      rendererRef.current = new BeautyRenderer();
+      return rendererRef.current;
+    } catch (err) {
+      setRendererError(message(err));
+      return null;
+    }
+  }, []);
+
+  const currentCanvas = current?.canvas;
+  const currentFaces = current?.faces;
+
+  useEffect(() => {
+    if (!currentCanvas || tab !== 'beauty') return;
+    const renderer = getRenderer();
+    if (!renderer) return;
+    try {
+      renderer.setImage(currentCanvas);
+      renderer.setFaces(Array.isArray(currentFaces) ? currentFaces : []);
+    } catch (err) {
+      setRendererError(message(err));
+    }
+  }, [currentCanvas, currentFaces, tab, getRenderer]);
+
+  useEffect(() => {
+    if (!currentCanvas || tab !== 'beauty') return;
+    const frame = requestAnimationFrame(() => rendererRef.current?.render(params));
+    return () => cancelAnimationFrame(frame);
+  }, [params, tab, currentCanvas, currentFaces]);
+
+  const beautyActive = tab === 'beauty' && !isZero(params) && !rendererError && rendererRef.current !== null;
+
+  const addVersion = (v: Version) => {
+    setVersions((list) => [...list, v]);
+    setCurrentId(v.id);
+  };
+
+  const applyBeauty = () => {
+    const renderer = rendererRef.current;
+    if (!renderer || !current || isZero(params)) return;
+    renderer.render(params);
+    addVersion(makeVersion(cloneCanvas(renderer.canvas), '美颜', current.id));
+    setParams(ZERO_PARAMS);
+    setToast({ text: '已应用美颜并保存至版本胶片', kind: 'ok' });
+  };
+
+  const switchTab = (next: Tab) => {
+    if (next === tab) return;
+    if (tab === 'beauty' && !isZero(params)) applyBeauty();
+    setTab(next);
+  };
+
+  // ------------------------------------------------------------ loading photos
+  const loadFile = useCallback(
+    async (file: Blob) => {
+      if (versions.length > 1 && !window.confirm('更换照片会清空当前的编辑版本记录，确定继续吗？')) return;
+      try {
+        const canvas = await blobToCanvas(file);
+        abortRef.current?.abort();
+        const v = makeVersion(canvas, '原图', null);
+        setVersions([v]);
+        setCurrentId(v.id);
+        setParams(ZERO_PARAMS);
+        setCompareTarget('parent');
+        setJob({ kind: 'idle' });
+        setLoadError(null);
+      } catch (err) {
+        setLoadError(message(err));
+        setToast({ text: message(err), kind: 'error' });
+      }
+    },
+    [versions.length],
+  );
+
+  const loadSample = useCallback(
+    async (sample: SamplePortrait) => {
+      setLoadingSampleId(sample.id);
+      try {
+        const resp = await fetch(sample.src);
+        if (!resp.ok) throw new Error('示例照片加载失败');
+        const blob = await resp.blob();
+        await loadFile(blob);
+      } catch (err) {
+        setLoadError(message(err));
+        setToast({ text: message(err), kind: 'error' });
+      } finally {
+        setLoadingSampleId(null);
+      }
+    },
+    [loadFile],
+  );
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'));
+      const file = item?.getAsFile();
+      if (file) {
+        e.preventDefault();
+        void loadFile(file);
+      }
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [loadFile]);
+
+  const onDropPhoto = (e: DragEvent) => {
+    e.preventDefault();
+    setWorkspaceDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file) void loadFile(file);
+  };
+
+  // ------------------------------------------------------------ selectable engines
+  const engines: EngineOption[] = health?.engines?.length
+    ? health.engines
+    : health
+      ? [
+          {
+            id: health.default_engine ?? health.engine,
+            label: health.label ?? ENGINE_NAMES[health.engine] ?? health.engine,
+            model: health.engine,
+            ready: health.ready,
+            detail: health.detail,
+            remote: Boolean(health.remote),
+            supports_seed: health.supports_seed !== false,
+          },
+        ]
+      : [];
+
+  const selectedEngine: EngineOption | null =
+    engines.find((e) => e.id === selectedEngineId) ??
+    engines.find((e) => e.id === health?.default_engine && e.ready) ??
+    engines.find((e) => e.ready) ??
+    engines[0] ??
+    null;
+
+  const selectedModel = (() => {
+    if (!selectedEngine) return '';
+    const saved = modelByEngine[selectedEngine.id];
+    if (saved && (!selectedEngine.models || selectedEngine.models.includes(saved))) return saved;
+    return selectedEngine.model;
+  })();
+
+  const handleSelectEngine = (engineId: string) => {
+    setSelectedEngineId(engineId);
+    try {
+      localStorage.setItem(ENGINE_STORAGE_KEY, engineId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectModel = (model: string) => {
+    if (!selectedEngine) return;
+    setModelByEngine((prev) => ({ ...prev, [selectedEngine.id]: model }));
+  };
+
+  // ------------------------------------------------------------ one-sentence edit
+  const startEdit = async ({ prompt, seed, lockFeatures, engine, model }: EditRequest) => {
+    if (!current) return;
+    const source = current;
+    const usedEngine = engines.find((e) => e.id === engine) ?? selectedEngine;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setJob({ kind: 'running', job: null, startedAt: Date.now() });
+    try {
+      const upload = await canvasToBlob(source.canvas, 'image/jpeg', 0.95);
+      const { job: info, blob } = await runEdit(
+        upload,
+        prompt,
+        seed,
+        (j) => setJob((s) => (s.kind === 'running' ? { ...s, job: j } : s)),
+        controller.signal,
+        engine,
+        model,
+      );
+      let canvas = await blobToCanvas(blob);
+      let faces: Face[] | undefined;
+      let note: string | undefined;
+      if (lockFeatures) {
+        try {
+          const sourceFaces = Array.isArray(source.faces) ? source.faces : await detectFaces(source.canvas);
+          if (sourceFaces.length === 0) {
+            note = '原图没有识别到人脸，这次没有锁定五官。';
+          } else {
+            faces = await detectFaces(canvas);
+            const { canvas: pasted, report } = pasteOriginalFaces(source.canvas, sourceFaces, canvas, faces);
+            canvas = pasted;
+            if (report.skipped > 0) {
+              note =
+                report.pasted > 0
+                  ? `有 ${report.skipped} 张脸姿态变化太大，没有锁定。`
+                  : '脸的角度或表情变化太大，这次没有锁定五官。';
+            }
+          }
+        } catch (err) {
+          note = `锁定五官失败：${message(err)}`;
+        }
+      }
+      const engineTag = usedEngine?.label ? `[${usedEngine.label}] ` : '';
+      const v = makeVersion(canvas, '改图', source.id, `${engineTag}${prompt}`);
+      if (faces) v.faces = faces;
+      addVersion(v);
+      setJob({ kind: 'done', seed: info.seed, note, engineLabel: usedEngine?.label });
+      setToast({ text: usedEngine ? `${usedEngine.label} 改图已完成` : 'AI 改图已完成', kind: 'ok' });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') setJob({ kind: 'idle' });
+      else setJob({ kind: 'error', message: message(err) });
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  };
+
+  // ------------------------------------------------------------ download
+  const download = async (format: 'jpg' | 'png') => {
+    if (!current) return;
+    setExportMenuOpen(false);
+    const canvas = beautyActive && rendererRef.current ? cloneCanvas(rendererRef.current.canvas) : current.canvas;
+    const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+    const blob = await canvasToBlob(canvas, mime, format === 'jpg' ? 0.95 : undefined);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+    downloadBlob(blob, `aipitu-${stamp}.${format}`);
+    setToast({ text: format === 'png' ? '已导出无损 PNG 照片' : '已导出高清 JPG 照片', kind: 'ok' });
+  };
+
+  // ------------------------------------------------------------ render
+  const anyReady = engines.some((e) => e.ready) || Boolean(health?.ready);
+  const activeEngineReady = selectedEngine ? selectedEngine.ready : Boolean(health?.ready);
+  const backendState = activeEngineReady ? 'ok' : health ? 'wait' : 'off';
+  const backendText = selectedEngine
+    ? selectedEngine.ready
+      ? selectedEngine.label
+      : `${selectedEngine.label} · 未就绪`
+    : anyReady
+      ? health?.label ?? ENGINE_NAMES[health?.engine ?? ''] ?? health?.engine ?? '已连接'
+      : health
+        ? '后端准备中'
+        : '后端未连接';
+
+  const canToggleCompareTarget = Boolean(
+    !beautyActive && parent && original && parent.id !== original.id && current && current.id !== original.id,
+  );
+  const effectiveBefore = canToggleCompareTarget && compareTarget === 'original' ? original : parent;
+
+  const stageProcessing =
+    job.kind === 'running'
+      ? {
+          progress: job.job?.progress ?? 0.06,
+          status: formatJobStatus(job.job, job.startedAt, stageTick),
+        }
+      : null;
+
+  let stage = null;
+  if (current) {
+    const renderer = rendererRef.current;
+    stage =
+      beautyActive && renderer ? (
+        <Stage
+          after={renderer.canvas}
+          before={current.canvas}
+          beforeLabel="美颜前"
+          afterLabel="美颜后"
+          backdrop={backdrop}
+          onBackdropChange={setBackdrop}
+          processing={stageProcessing}
+        />
+      ) : (
+        <Stage
+          after={current.canvas}
+          before={effectiveBefore?.canvas ?? null}
+          beforeLabel={effectiveBefore?.label}
+          afterLabel={current.label}
+          backdrop={backdrop}
+          onBackdropChange={setBackdrop}
+          compareTarget={compareTarget}
+          canToggleCompareTarget={canToggleCompareTarget}
+          onToggleCompareTarget={() => setCompareTarget((t) => (t === 'parent' ? 'original' : 'parent'))}
+          processing={stageProcessing}
+        />
+      );
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand">
+            <CheckerMark />
+            <div className="brand-text">
+              <span className="brand-name">AI P图</span>
+              <span className="brand-sub">STUDIO</span>
+            </div>
+          </div>
+
+          {current && (
+            <div className="photo-meta" aria-label="当前照片信息">
+              <span className="photo-meta-dim">
+                {current.canvas.width} × {current.canvas.height}
+              </span>
+              <span className="photo-meta-ver">{current.label}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="topbar-center">
+          {current && versions.length > 1 && (
+            <div className="history-nav-group" role="group" aria-label="版本回退与前进">
+              <button
+                id="btn-undo"
+                type="button"
+                className="btn-ghost"
+                disabled={!canUndo}
+                title="回到上一版本 (Ctrl/⌘ + Z)"
+                onClick={() => canUndo && selectVersion(versions[currentIndex - 1].id)}
+              >
+                <IconUndo size={14} />
+                <span>上一步</span>
+              </button>
+              <button
+                id="btn-redo"
+                type="button"
+                className="btn-ghost"
+                disabled={!canRedo}
+                title="前往下一版本 (Ctrl/⌘ + Shift + Z)"
+                onClick={() => canRedo && selectVersion(versions[currentIndex + 1].id)}
+              >
+                <IconRedo size={14} />
+                <span>下一步</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="topbar-actions">
+          <button
+            id="btn-backend-status"
+            type="button"
+            className={`status-btn status-${backendState}`}
+            title={healthError ?? health?.detail ?? '点击刷新改图后端状态'}
+            onClick={() => void refreshHealth()}
+          >
+            <span className="status-dot" aria-hidden="true" />
+            <span className="status-text">{backendText}</span>
+          </button>
+
+          <button
+            id="btn-theme-toggle"
+            type="button"
+            className="btn-ghost btn-icon"
+            aria-label={theme === 'dark' ? '切换至浅色工作台' : '切换至深色暗房模式'}
+            title={theme === 'dark' ? '切换至浅色工作台' : '切换至深色暗房模式'}
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          >
+            {theme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+          </button>
+
+          {current && (
+            <>
+              <button
+                id="btn-replace-photo"
+                type="button"
+                aria-label="换照片"
+                title="打开另一张本地照片"
+                onClick={() => fileInput.current?.click()}
+              >
+                <IconImage size={15} />
+                <span>换照片</span>
+              </button>
+
+              <div className="export-wrap" ref={exportWrapRef}>
+                <button
+                  id="btn-export-toggle"
+                  type="button"
+                  className="btn-primary"
+                  aria-haspopup="menu"
+                  aria-expanded={exportMenuOpen}
+                  onClick={() => setExportMenuOpen((v) => !v)}
+                >
+                  <IconDownload size={15} />
+                  <span>导出</span>
+                  <IconChevronDown size={13} />
+                </button>
+                {exportMenuOpen && (
+                  <div className="export-menu" role="menu" aria-label="导出格式">
+                    <button
+                      id="btn-export-jpg"
+                      type="button"
+                      className="export-option"
+                      role="menuitem"
+                      onClick={() => void download('jpg')}
+                    >
+                      <span>高清 JPG</span>
+                      <span className="export-option-meta">95% 品质</span>
+                    </button>
+                    <button
+                      id="btn-export-png"
+                      type="button"
+                      className="export-option"
+                      role="menuitem"
+                      onClick={() => void download('png')}
+                    >
+                      <span>无损 PNG</span>
+                      <span className="export-option-meta">原画质</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </header>
+
+      {!current ? (
+        <DropZone
+          onFile={(f) => void loadFile(f)}
+          onSelectSample={(s) => void loadSample(s)}
+          loadingSampleId={loadingSampleId}
+          error={loadError}
+        />
+      ) : (
+        <div className="workspace">
+          <h1 className="sr-only">AI P图 实时美颜与一句话改图工作室</h1>
+          <main
+            className="main-column"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setWorkspaceDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target) setWorkspaceDragOver(false);
+            }}
+            onDrop={onDropPhoto}
+          >
+            {stage}
+            {workspaceDragOver && (
+              <div className="stage-drag-overlay" aria-hidden="true">
+                松开鼠标即可载入新照片
+              </div>
+            )}
+            <HistoryStrip
+              items={versions}
+              currentId={currentId}
+              onSelect={selectVersion}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={() => canUndo && selectVersion(versions[currentIndex - 1].id)}
+              onRedo={() => canRedo && selectVersion(versions[currentIndex + 1].id)}
+            />
+          </main>
+
+          <aside className="panel" aria-label="精修工具栏">
+            <div className="tabs-wrap">
+              <div className="tabs" role="tablist" aria-label="编辑模式">
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-beauty"
+                  className="tab-btn"
+                  aria-controls="panel-beauty"
+                  aria-selected={tab === 'beauty'}
+                  onClick={() => switchTab('beauty')}
+                >
+                  <IconSparkles size={14} />
+                  <span>实时美颜</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-edit"
+                  className="tab-btn"
+                  aria-controls="panel-edit"
+                  aria-selected={tab === 'edit'}
+                  onClick={() => switchTab('edit')}
+                >
+                  <IconWand size={14} />
+                  <span>一句话改图</span>
+                </button>
+              </div>
+            </div>
+
+            <section
+              className="panel-scroll"
+              role="tabpanel"
+              id="panel-beauty"
+              aria-labelledby="tab-beauty"
+              hidden={tab !== 'beauty'}
+            >
+              <BeautyPanel
+                params={params}
+                onChange={setParams}
+                onApply={applyBeauty}
+                faceStatus={faceStatus}
+                onRetryFaces={() => current && patchVersion(current.id, { faces: undefined })}
+                rendererError={rendererError}
+              />
+            </section>
+
+            <section
+              className="panel-scroll"
+              role="tabpanel"
+              id="panel-edit"
+              aria-labelledby="tab-edit"
+              hidden={tab !== 'edit'}
+            >
+              <EditPanel
+                health={health}
+                healthError={healthError}
+                engines={engines}
+                selectedEngine={selectedEngine}
+                selectedModel={selectedModel}
+                onSelectEngine={handleSelectEngine}
+                onSelectModel={handleSelectModel}
+                hasImage={Boolean(current)}
+                job={job}
+                onSubmit={(r) => void startEdit(r)}
+                onCancel={() => abortRef.current?.abort()}
+                onBackendChange={() => void refreshHealth()}
+              />
+            </section>
+          </aside>
+        </div>
+      )}
+
+      <input
+        ref={fileInput}
+        id="input-photo-replace"
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void loadFile(file);
+          e.target.value = '';
+        }}
+      />
+
+      {toast && (
+        <div
+          className={toast.kind === 'error' ? 'toast toast-error' : 'toast'}
+          role={toast.kind === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+        >
+          {toast.kind === 'error' ? <IconAlert size={14} /> : <IconCheck size={14} />}
+          <span>{toast.text}</span>
+        </div>
+      )}
+    </div>
+  );
+}

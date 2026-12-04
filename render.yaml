@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: ai-pitu
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: ENGINE
+        value: minimax
+      - key: EXTRA_ENGINES
+        value: gemini
+      - key: CLOUD_RESOLUTION
+        value: 1k
+      - key: MINIMAX_MODEL
+        value: MiniMax-H3-Image
+      - key: GEMINI_MODEL
+        value: gemini-nano-banana-2.1
+      - key: MINIMAX_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

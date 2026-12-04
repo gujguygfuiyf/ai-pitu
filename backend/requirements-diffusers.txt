@@ -1,0 +1,9 @@
+# Only for ENGINE=diffusers (e.g. on a rented A100). Install a CUDA build of torch first:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+-r requirements.txt
+diffusers>=0.43
+transformers>=4.51
+accelerate>=1.0
+peft>=0.15
+safetensors
+sentencepiece
