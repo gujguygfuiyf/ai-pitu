@@ -2449,7 +2449,7 @@ input[type='range']:disabled {
 
 /* ------------------------------------------------------------ base picker */
 .base-picker {
-  width: min(640px, calc(100vw - 32px));
+  width: min(680px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
   padding: 0;
   border: 1px solid var(--border-medium);
@@ -2478,32 +2478,37 @@ input[type='range']:disabled {
   font-weight: 600;
 }
 
-.base-picker-prompt {
-  margin: -6px 0 0;
+.base-picker-tip {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
   color: var(--ink-secondary);
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.base-picker-tip strong {
+  color: var(--ink-primary);
+  margin-right: 4px;
 }
 
 .base-picker-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
   gap: 10px;
   overflow-y: auto;
   padding: 2px;
+  min-height: 0;
 }
 
 .base-option {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   padding: 6px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
-  cursor: pointer;
 }
 
 .base-option:hover {
@@ -2515,12 +2520,25 @@ input[type='range']:disabled {
   box-shadow: 0 0 0 2px var(--accent-soft-hover);
 }
 
-.base-option:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.base-option.is-ref {
+  border-color: var(--status-warn);
+  border-style: dashed;
 }
 
-.base-option input {
+.base-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.base-pick:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.base-pick input {
   position: absolute;
   opacity: 0;
   pointer-events: none;
@@ -2542,6 +2560,22 @@ input[type='range']:disabled {
   display: block;
 }
 
+.base-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.base-badge.is-ref {
+  background: var(--status-warn);
+}
+
 .base-label {
   font-size: 13px;
   font-weight: 600;
@@ -2559,8 +2593,60 @@ input[type='range']:disabled {
   color: var(--accent);
 }
 
+.base-ref-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.base-ref-toggle input {
+  accent-color: var(--status-warn);
+  margin: 0;
+}
+
+.base-ref-toggle:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.base-picker-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.base-picker-prompt textarea {
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 14px;
+}
+
+.base-picker-prompt textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .base-picker-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.base-picker-summary {
+  margin-right: auto;
+  color: var(--ink-tertiary);
+  font-size: 12.5px;
 }

@@ -96,6 +96,7 @@ class GeminiEngine:
     label = SERVICE
     remote = True
     supports_seed = False
+    max_refs = 4
     available_models = (
         "gemini-3-pro-image",  # Nano Banana Pro: best quality
         "gemini-3.1-flash-image",  # Nano Banana 2: faster, about half the price
@@ -131,8 +132,12 @@ class GeminiEngine:
             return {"ready": False, "detail": missing_key(SERVICE, "GEMINI_API_KEY")}
         return {"ready": True, "detail": f"{SERVICE} {self.model}"}
 
-    def request_body(self, image: Image.Image, prompt: str) -> dict[str, Any]:
-        jpeg = encode_jpeg(image, target_area(self.resolution))
+    def request_body(self, image: Image.Image, prompt: str, refs: list[Image.Image] | None = None) -> dict[str, Any]:
+        area = target_area(self.resolution)
+        pictures = [
+            {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(encode_jpeg(img, area)).decode("ascii")}}
+            for img in [image, *(refs or [])]
+        ]
         config: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
         if self.resolution == "2k":
             config["imageConfig"] = {"imageSize": "2K"}
@@ -140,10 +145,7 @@ class GeminiEngine:
             "contents": [
                 {
                     "role": "user",
-                    "parts": [
-                        {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg).decode("ascii")}},
-                        {"text": prompt},
-                    ],
+                    "parts": [*pictures, {"text": prompt}],
                 }
             ],
             "generationConfig": config,
@@ -156,12 +158,13 @@ class GeminiEngine:
         seed: int,
         progress: ProgressFn,
         model: str | None = None,
+        refs: list[Image.Image] | None = None,
     ) -> Image.Image:
         if not self.api_key:
             raise EngineError(missing_key(SERVICE, "GEMINI_API_KEY"))
         assert self.client is not None
         active_model = (model or self.model).strip() or self.model
-        body = self.request_body(image, prompt)
+        body = self.request_body(image, prompt, refs)
         url = f"{self.base_url}/v1beta/models/{active_model}:generateContent"
         progress(0.05, f"发送到 {SERVICE}（{active_model}）")
         async with ProgressRamp(progress, self.expected_seconds, "云端生成中"):

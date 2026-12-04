@@ -8,7 +8,12 @@ export type EngineOption = {
   detail: string;
   remote: boolean;
   supports_seed: boolean;
+  /** How many other versions can go along as reference images (0 = none). */
+  max_refs?: number;
 };
+
+/** Other versions sent along with the photo being edited, named by filmstrip number. */
+export type EditRefs = { baseLabel: string; refs: { blob: Blob; label: string }[] };
 
 export type Health = {
   ok: boolean;
@@ -98,6 +103,7 @@ export function submitEdit(
   engine?: string,
   model?: string,
   hasFace = false,
+  extra?: EditRefs,
 ): Promise<JobInfo> {
   const form = new FormData();
   form.append('image', image, 'photo.jpg');
@@ -106,6 +112,11 @@ export function submitEdit(
   if (engine) form.append('engine', engine);
   if (model) form.append('model', model);
   if (hasFace) form.append('has_face', 'true');
+  if (extra) {
+    form.append('base_label', extra.baseLabel);
+    extra.refs.forEach((r, i) => form.append('refs', r.blob, `ref-${i + 1}.jpg`));
+    form.append('ref_labels', extra.refs.map((r) => r.label).join(','));
+  }
   return request<JobInfo>('/api/edit', { method: 'POST', body: form });
 }
 
@@ -147,8 +158,9 @@ export async function runEdit(
   engine?: string,
   model?: string,
   hasFace = false,
+  extra?: EditRefs,
 ): Promise<{ job: JobInfo; blob: Blob }> {
-  let job = await submitEdit(image, prompt, seed, engine, model, hasFace);
+  let job = await submitEdit(image, prompt, seed, engine, model, hasFace, extra);
   onUpdate(job);
   let failures = 0;
   while (job.status === 'queued' || job.status === 'running') {

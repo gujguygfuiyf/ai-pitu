@@ -105,6 +105,7 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   // An edit waiting for the user to pick which version it starts from.
   const [pendingEdit, setPendingEdit] = useState<EditRequest | null>(null);
+  const versionNo = (id: string) => String(versions.findIndex((v) => v.id === id) + 1).padStart(2, '0');
 
   const rendererRef = useRef<BeautyRenderer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -417,10 +418,14 @@ export default function App() {
   const requestEdit = (r: EditRequest) => {
     if (!current) return;
     if (versions.length > 1) setPendingEdit(r);
-    else void startEdit(r, current);
+    else void startEdit(r, current, []);
   };
 
-  const startEdit = async ({ prompt, seed, lockFeatures, engine, model }: EditRequest, source: Version) => {
+  const startEdit = async (
+    { prompt, seed, lockFeatures, engine, model }: EditRequest,
+    source: Version,
+    refs: Version[],
+  ) => {
     if (source.id !== current?.id) setCurrentId(source.id);
     const usedEngine = engines.find((e) => e.id === engine) ?? selectedEngine;
     const controller = new AbortController();
@@ -428,6 +433,15 @@ export default function App() {
     setJob({ kind: 'running', job: null, startedAt: Date.now() });
     try {
       const upload = await canvasToBlob(source.canvas, 'image/jpeg', 0.95);
+      const extra =
+        refs.length > 0
+          ? {
+              baseLabel: versionNo(source.id),
+              refs: await Promise.all(
+                refs.map(async (r) => ({ blob: await canvasToBlob(r.canvas, 'image/jpeg', 0.92), label: versionNo(r.id) })),
+              ),
+            }
+          : undefined;
       const { job: info, blob } = await runEdit(
         upload,
         prompt,
@@ -437,6 +451,7 @@ export default function App() {
         engine,
         model,
         Array.isArray(source.faces) && source.faces.length > 0,
+        extra,
       );
       let canvas = await blobToCanvas(blob);
       let faces: Face[] | undefined;
@@ -462,7 +477,8 @@ export default function App() {
         }
       }
       const engineTag = usedEngine?.label ? `[${usedEngine.label}] ` : '';
-      const v = makeVersion(canvas, '改图', source.id, `${engineTag}${prompt}`);
+      const refTag = extra ? `（参考 ${extra.refs.map((r) => r.label).join('、')}）` : '';
+      const v = makeVersion(canvas, '改图', source.id, `${engineTag}${prompt}${refTag}`);
       if (faces) v.faces = faces;
       addVersion(v);
       setJob({ kind: 'done', seed: info.seed, note, engineLabel: usedEngine?.label });
@@ -791,12 +807,15 @@ export default function App() {
           options={versions}
           initialId={current.id}
           prompt={pendingEdit.prompt}
+          maxRefs={(engines.find((e) => e.id === pendingEdit.engine) ?? selectedEngine)?.max_refs ?? 0}
+          engineLabel={(engines.find((e) => e.id === pendingEdit.engine) ?? selectedEngine)?.label ?? ''}
           onCancel={() => setPendingEdit(null)}
-          onConfirm={(id) => {
+          onConfirm={(id, refIds, prompt) => {
             const source = versions.find((v) => v.id === id);
-            const request = pendingEdit;
+            const refs = versions.filter((v) => refIds.includes(v.id));
+            const request = { ...pendingEdit, prompt };
             setPendingEdit(null);
-            if (source) void startEdit(request, source);
+            if (source) void startEdit(request, source, refs);
           }}
         />
       )}

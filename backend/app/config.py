@@ -163,7 +163,10 @@ def load_settings() -> Settings:
         gemini_model=_str("GEMINI_MODEL", "gemini-3-pro-image"),
         gemini_base_url=_str("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com").rstrip("/"),
         # cheap text model that writes edit suggestions for each photo; empty turns it off
-        gemini_suggest_model=_str("GEMINI_SUGGEST_MODEL", "gemini-3.1-flash-lite"),
+        gemini_suggest_model=(
+            "" if _str("GEMINI_SUGGEST_MODEL", "").lower() in ("off", "none", "0", "false")
+            else _str("GEMINI_SUGGEST_MODEL", "gemini-3.1-flash-lite")
+        ),
         minimax_api_key=_str("MINIMAX_API_KEY", ""),
         minimax_model=_str("MINIMAX_MODEL", "MiniMax-H3-Image"),
         minimax_base_url=_str("MINIMAX_BASE_URL", ""),  # empty: find the key's site automatically

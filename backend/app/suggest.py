@@ -156,6 +156,25 @@ class Suggester:
         return {"suggestions": items, "source": "gemini"}
 
 
+def with_references(prompt: str, base_label: str, ref_labels: list[str]) -> str:
+    """Tell the model which picture is the one to edit and which versions the others are.
+
+    Users name versions by their filmstrip numbers (01, 02, ...), so the
+    legend maps those numbers to picture order.
+    """
+    if not ref_labels:
+        return prompt
+    base = f"（版本 {base_label}）" if base_label else ""
+    lines = [f"你会收到 {len(ref_labels) + 1} 张图片，按顺序：", f"图1：要修改的照片{base}"]
+    lines += [f"图{i}：参考图（版本 {label}）" for i, label in enumerate(ref_labels, start=2)]
+    lines += [
+        "请在图1上按下面的要求修改，输出修改后的图1；参考图只作为依据，不要直接照搬输出。"
+        "要求里提到的“版本 01”“01”这类编号，指的就是上面对应的图。",
+        f"要求：{prompt}",
+    ]
+    return "\n".join(lines)
+
+
 # Added to the instruction when the photo has a face, unless the user turned it off.
 KEEP_IDENTITY = "除了上面要求的改动，人物的长相和身份保持不变。"
 
