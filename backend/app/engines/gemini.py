@@ -18,7 +18,7 @@ import httpx
 from PIL import Image
 
 from .base import EngineError, ProgressFn
-from .cloud_common import ProgressRamp, decode_image, encode_jpeg, missing_key, target_area
+from .cloud_common import REF_AREA, ProgressRamp, decode_image, encode_jpeg, missing_key, target_area
 
 SERVICE = "Google Gemini"
 
@@ -96,7 +96,7 @@ class GeminiEngine:
     label = SERVICE
     remote = True
     supports_seed = False
-    max_refs = 4
+    max_refs = 13  # Gemini 3 image models take up to 14 pictures in one request
     available_models = (
         "gemini-3-pro-image",  # Nano Banana Pro: best quality
         "gemini-3.1-flash-image",  # Nano Banana 2: faster, about half the price
@@ -134,9 +134,10 @@ class GeminiEngine:
 
     def request_body(self, image: Image.Image, prompt: str, refs: list[Image.Image] | None = None) -> dict[str, Any]:
         area = target_area(self.resolution)
+        # References only guide the edit, so they go smaller (faster upload; each costs a flat 560 tokens).
         pictures = [
-            {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(encode_jpeg(img, area)).decode("ascii")}}
-            for img in [image, *(refs or [])]
+            {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(encode_jpeg(img, a)).decode("ascii")}}
+            for img, a in [(image, area), *((ref, REF_AREA) for ref in refs or [])]
         ]
         config: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
         if self.resolution == "2k":

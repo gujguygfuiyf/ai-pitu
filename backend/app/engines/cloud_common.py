@@ -14,6 +14,8 @@ from PIL import Image, UnidentifiedImageError
 
 from .base import EngineError, ProgressFn
 
+# Reference images guide an edit and are never output, so about 0.5 MP is enough.
+REF_AREA = 512 * 1024
 RESOLUTION_AREAS = {"1k": 1024 * 1024, "2k": 2048 * 2048}
 
 

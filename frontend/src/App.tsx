@@ -80,6 +80,15 @@ function makeVersion(canvas: HTMLCanvasElement, label: string, parentId: string 
   return { id: `v${counter}`, label, note, canvas, thumb: thumbnail(canvas), parentId };
 }
 
+/** A copy no longer than `maxSide` on either side (the canvas itself when already small enough). */
+function shrink(canvas: HTMLCanvasElement, maxSide: number): HTMLCanvasElement {
+  const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+  if (scale === 1) return canvas;
+  const out = createCanvas(Math.round(canvas.width * scale), Math.round(canvas.height * scale));
+  out.getContext('2d')?.drawImage(canvas, 0, 0, out.width, out.height);
+  return out;
+}
+
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export default function App() {
@@ -205,10 +214,7 @@ export default function App() {
     if (!current || ideasRequested.current.has(current.id)) return;
     const v = current;
     ideasRequested.current.add(v.id);
-    const scale = Math.min(1, 768 / Math.max(v.canvas.width, v.canvas.height));
-    const small = createCanvas(Math.round(v.canvas.width * scale), Math.round(v.canvas.height * scale));
-    small.getContext('2d')?.drawImage(v.canvas, 0, 0, small.width, small.height);
-    canvasToBlob(small, 'image/jpeg', 0.85)
+    canvasToBlob(shrink(v.canvas, 768), 'image/jpeg', 0.85)
       .then((blob) => getSuggestions(blob))
       .then((result) => setIdeas((all) => ({ ...all, [v.id]: result })))
       .catch(() => {
@@ -438,7 +444,7 @@ export default function App() {
           ? {
               baseLabel: versionNo(source.id),
               refs: await Promise.all(
-                refs.map(async (r) => ({ blob: await canvasToBlob(r.canvas, 'image/jpeg', 0.92), label: versionNo(r.id) })),
+                refs.map(async (r) => ({ blob: await canvasToBlob(shrink(r.canvas, 1024), 'image/jpeg', 0.9), label: versionNo(r.id) })),
               ),
             }
           : undefined;
