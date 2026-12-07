@@ -27,6 +27,7 @@ class Job:
     image: Image.Image | None
     engine: str = ""
     model: str | None = None
+    refs: list[Image.Image] = field(default_factory=list)
     status: str = "queued"  # queued | running | done | error
     progress: float = 0.0
     message: str = "排队中"
@@ -95,6 +96,7 @@ class JobManager:
         seed: int,
         engine: str | None = None,
         model: str | None = None,
+        refs: list[Image.Image] | None = None,
     ) -> Job:
         engine_id = (engine or self.default_engine).strip().lower()
         if engine_id not in self.engines:
@@ -107,6 +109,7 @@ class JobManager:
             image=image,
             engine=engine_id,
             model=chosen_model,
+            refs=list(refs or []),
         )
         self.jobs[job.id] = job
         self.queue.put_nowait(job)
@@ -160,10 +163,13 @@ class JobManager:
             assert job.image is not None
             width, height = job.image.size
             target = self.engines.get(job.engine, self.engine)
-            if job.model and "model" in inspect.signature(target.edit).parameters:
-                result = await target.edit(job.image, job.prompt, job.seed, progress, model=job.model)  # type: ignore[call-arg]
-            else:
-                result = await target.edit(job.image, job.prompt, job.seed, progress)
+            params = inspect.signature(target.edit).parameters
+            extra: dict = {}
+            if job.model and "model" in params:
+                extra["model"] = job.model
+            if job.refs and "refs" in params:
+                extra["refs"] = job.refs
+            result = await target.edit(job.image, job.prompt, job.seed, progress, **extra)
             result = match_aspect(result, width, height)
             buf = io.BytesIO()
             result.convert("RGB").save(buf, format="PNG")
@@ -180,3 +186,4 @@ class JobManager:
         finally:
             job.finished_at = time.time()
             job.image = None  # free memory
+            job.refs = []

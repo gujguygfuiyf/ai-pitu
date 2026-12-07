@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from .config import Settings, load_settings
 from .engines import create_engines, engine_info, engine_models
 from .jobs import JobManager
+from .suggest import Suggester, with_identity_guard, with_references
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -44,17 +45,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     default_engine_id, engines = create_engines(settings)
     primary = engines[default_engine_id]
     jobs = JobManager(engines, default_engine=default_engine_id)
+    suggester = Suggester(settings.gemini_api_key, settings.gemini_suggest_model, settings.gemini_base_url)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         for eng in engines.values():
             await eng.startup()
+        await suggester.startup()
         await jobs.start()
         logging.getLogger("aipitu").info(
             "engines=%s default=%s ready on port %s", list(engines.keys()), default_engine_id, settings.port
         )
         yield
         await jobs.stop()
+        await suggester.shutdown()
         for eng in engines.values():
             await eng.shutdown()
 
@@ -105,6 +109,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         seed: int | None = Form(None),
         engine: str | None = Form(None),
         model: str | None = Form(None),
+        has_face: bool = Form(False),
+        refs: list[UploadFile] = File(default=[]),
+        base_label: str = Form(""),
+        ref_labels: str = Form(""),
     ):
         prompt = prompt.strip()
         if not prompt:
@@ -118,10 +126,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if len(data) > settings.max_upload_mb * 1024 * 1024:
             raise HTTPException(status_code=413, detail=f"图片超过 {settings.max_upload_mb} MB")
         img = decode_image(data, settings.max_side)
+        max_refs = engine_info(engines[chosen_engine])["max_refs"]
+        if len(refs) > max_refs:
+            detail = f"这个引擎最多能带 {max_refs} 张参考图" if max_refs else "这个引擎不支持参考图，只能基于一张照片改"
+            raise HTTPException(status_code=400, detail=detail)
+        ref_images = []
+        for ref in refs:
+            ref_data = await ref.read(settings.max_upload_mb * 1024 * 1024 + 1)
+            if len(ref_data) > settings.max_upload_mb * 1024 * 1024:
+                raise HTTPException(status_code=413, detail=f"参考图超过 {settings.max_upload_mb} MB")
+            ref_images.append(decode_image(ref_data, settings.max_side))
+        labels = [s.strip()[:8] for s in ref_labels.split(",") if s.strip()]
+        labels = (labels + [str(i) for i in range(len(labels) + 2, len(ref_images) + 2)])[: len(ref_images)]
         if seed is None or seed < 0:
             seed = random.randint(0, 2**31 - 1)
-        job = jobs.submit(img, prompt, seed, engine=chosen_engine, model=model)
+        full_prompt = with_identity_guard(with_references(prompt, base_label.strip()[:8], labels), has_face)
+        job = jobs.submit(img, full_prompt, seed, engine=chosen_engine, model=model, refs=ref_images)
         return jobs.public(job)
+
+    @app.post("/api/suggest")
+    async def suggest(image: UploadFile = File(...)):
+        data = await image.read(settings.max_upload_mb * 1024 * 1024 + 1)
+        if len(data) > settings.max_upload_mb * 1024 * 1024:
+            raise HTTPException(status_code=413, detail=f"图片超过 {settings.max_upload_mb} MB")
+        return await suggester.suggest(decode_image(data, 1024))
 
     @app.get("/api/jobs/{job_id}")
     async def job_status(job_id: str):

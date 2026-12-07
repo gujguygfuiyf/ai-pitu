@@ -3,6 +3,7 @@ import { BeautyPanel, type FaceStatus } from './components/BeautyPanel';
 import { CheckerMark } from './components/Checker';
 import { DarkroomReceipt, type ReceiptEntry } from './components/DarkroomReceipt';
 import { DropZone, type SamplePortrait } from './components/DropZone';
+import { BasePicker } from './components/BasePicker';
 import { EditPanel, formatJobStatus, type EditRequest, type JobState } from './components/EditPanel';
 import { HistoryStrip } from './components/HistoryStrip';
 import {
@@ -18,12 +19,12 @@ import {
   IconWand,
 } from './components/Icons';
 import { Stage, type StageBackdrop } from './components/Stage';
-import { getHealth, runEdit, type EngineOption, type Health } from './lib/api';
+import { getHealth, getSuggestions, runEdit, type EngineOption, type Health, type SuggestResult } from './lib/api';
 import { SLIDERS, ZERO_PARAMS, isZero, type BeautyParams } from './lib/beauty/params';
 import { BeautyRenderer } from './lib/beauty/renderer';
 import { detectFaces } from './lib/faceDetector';
 import { pasteOriginalFaces } from './lib/facePaste';
-import { blobToCanvas, canvasToBlob, cloneCanvas, downloadBlob, thumbnail } from './lib/image';
+import { blobToCanvas, canvasToBlob, cloneCanvas, createCanvas, downloadBlob, thumbnail } from './lib/image';
 import type { Face } from './lib/landmarks';
 
 /** One saved state of the photo. `faces`: undefined = not detected yet, null = detection failed. */
@@ -83,6 +84,15 @@ function makeTicketNo(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
+/** A copy no longer than `maxSide` on either side (the canvas itself when already small enough). */
+function shrink(canvas: HTMLCanvasElement, maxSide: number): HTMLCanvasElement {
+  const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+  if (scale === 1) return canvas;
+  const out = createCanvas(Math.round(canvas.width * scale), Math.round(canvas.height * scale));
+  out.getContext('2d')?.drawImage(canvas, 0, 0, out.width, out.height);
+  return out;
+}
+
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export default function App() {
@@ -107,6 +117,9 @@ export default function App() {
   const [job, setJob] = useState<JobState>({ kind: 'idle' });
   const [stageTick, setStageTick] = useState(() => Date.now());
   const [toast, setToast] = useState<ToastState | null>(null);
+  // An edit waiting for the user to pick which version it starts from.
+  const [pendingEdit, setPendingEdit] = useState<EditRequest | null>(null);
+  const versionNo = (id: string) => String(versions.findIndex((v) => v.id === id) + 1).padStart(2, '0');
 
   const rendererRef = useRef<BeautyRenderer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -192,6 +205,22 @@ export default function App() {
       })
       .finally(() => detecting.current.delete(v.id));
   }, [current, patchVersion]);
+
+  // Edit ideas written for the photo on screen; null while loading. Cached per version.
+  const [ideas, setIdeas] = useState<Record<string, SuggestResult>>({});
+  const ideasRequested = useRef(new Set<string>());
+  useEffect(() => {
+    if (!current || ideasRequested.current.has(current.id)) return;
+    const v = current;
+    ideasRequested.current.add(v.id);
+    canvasToBlob(shrink(v.canvas, 768), 'image/jpeg', 0.85)
+      .then((blob) => getSuggestions(blob))
+      .then((result) => setIdeas((all) => ({ ...all, [v.id]: result })))
+      .catch(() => {
+        ideasRequested.current.delete(v.id); // backend unreachable: try again next time this photo shows
+      });
+  }, [current]);
+  const currentIdeas = current ? (ideas[current.id] ?? null) : null;
 
   const faceStatus: FaceStatus = !current
     ? { kind: 'idle' }
@@ -303,6 +332,7 @@ export default function App() {
         setParams(ZERO_PARAMS);
         setCompareTarget('parent');
         setReceiptOpen(false);
+        setPendingEdit(null);
         setJob({ kind: 'idle' });
         setLoadError(null);
       } catch (err) {
@@ -339,6 +369,7 @@ export default function App() {
     setCurrentId(null);
     setParams(ZERO_PARAMS);
     setReceiptOpen(false);
+    setPendingEdit(null);
     setExportMenuOpen(false);
     setJob({ kind: 'idle' });
   };
@@ -409,15 +440,34 @@ export default function App() {
   };
 
   // ------------------------------------------------------------ one-sentence edit
-  const startEdit = async ({ prompt, seed, lockFeatures, engine, model }: EditRequest) => {
+  // With more than one version, ask which one to edit before starting.
+  const requestEdit = (r: EditRequest) => {
     if (!current) return;
-    const source = current;
+    if (versions.length > 1) setPendingEdit(r);
+    else void startEdit(r, current, []);
+  };
+
+  const startEdit = async (
+    { prompt, seed, lockFeatures, engine, model }: EditRequest,
+    source: Version,
+    refs: Version[],
+  ) => {
+    if (source.id !== current?.id) setCurrentId(source.id);
     const usedEngine = engines.find((e) => e.id === engine) ?? selectedEngine;
     const controller = new AbortController();
     abortRef.current = controller;
     setJob({ kind: 'running', job: null, startedAt: Date.now() });
     try {
       const upload = await canvasToBlob(source.canvas, 'image/jpeg', 0.95);
+      const extra =
+        refs.length > 0
+          ? {
+              baseLabel: versionNo(source.id),
+              refs: await Promise.all(
+                refs.map(async (r) => ({ blob: await canvasToBlob(shrink(r.canvas, 1024), 'image/jpeg', 0.9), label: versionNo(r.id) })),
+              ),
+            }
+          : undefined;
       const { job: info, blob } = await runEdit(
         upload,
         prompt,
@@ -426,6 +476,8 @@ export default function App() {
         controller.signal,
         engine,
         model,
+        Array.isArray(source.faces) && source.faces.length > 0,
+        extra,
       );
       let canvas = await blobToCanvas(blob);
       let faces: Face[] | undefined;
@@ -450,13 +502,16 @@ export default function App() {
           note = `锁定五官失败：${message(err)}`;
         }
       }
+      const refLabels = extra ? extra.refs.map((r) => r.label).join('、') : null;
       const metaParts = [
         model || usedEngine?.model || usedEngine?.label,
         lockFeatures ? '锁定五官' : '自由生成',
+        refLabels ? `参考 ${refLabels}` : null,
         info.seed !== null ? `Seed ${info.seed}` : null,
       ].filter(Boolean);
       const engineTag = usedEngine?.label ? `[${usedEngine.label}] ` : '';
-      const v = makeVersion(canvas, '改图', source.id, `${engineTag}${prompt}`, metaParts.join(' · '));
+      const refTag = refLabels ? `（参考 ${refLabels}）` : '';
+      const v = makeVersion(canvas, '改图', source.id, `${engineTag}${prompt}${refTag}`, metaParts.join(' · '));
       if (faces) v.faces = faces;
       addVersion(v);
       setJob({ kind: 'done', seed: info.seed, note, engineLabel: usedEngine?.label });
@@ -823,14 +878,33 @@ export default function App() {
                 onSelectEngine={handleSelectEngine}
                 onSelectModel={handleSelectModel}
                 hasImage={Boolean(current)}
+                ideas={currentIdeas}
                 job={job}
-                onSubmit={(r) => void startEdit(r)}
+                onSubmit={requestEdit}
                 onCancel={() => abortRef.current?.abort()}
                 onBackendChange={() => void refreshHealth()}
               />
             </section>
           </aside>
         </div>
+      )}
+
+      {pendingEdit && current && (
+        <BasePicker
+          options={versions}
+          initialId={current.id}
+          prompt={pendingEdit.prompt}
+          maxRefs={(engines.find((e) => e.id === pendingEdit.engine) ?? selectedEngine)?.max_refs ?? 0}
+          engineLabel={(engines.find((e) => e.id === pendingEdit.engine) ?? selectedEngine)?.label ?? ''}
+          onCancel={() => setPendingEdit(null)}
+          onConfirm={(id, refIds, prompt) => {
+            const source = versions.find((v) => v.id === id);
+            const refs = versions.filter((v) => refIds.includes(v.id));
+            const request = { ...pendingEdit, prompt };
+            setPendingEdit(null);
+            if (source) void startEdit(request, source, refs);
+          }}
+        />
       )}
 
       <input

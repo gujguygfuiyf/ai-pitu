@@ -34,7 +34,7 @@ import httpx
 from PIL import Image
 
 from .base import EngineError, ProgressFn, size_within
-from .cloud_common import ProgressRamp, data_uri, decode_image, download_image, encode_jpeg, missing_key, target_area
+from .cloud_common import REF_AREA, ProgressRamp, data_uri, decode_image, download_image, encode_jpeg, missing_key, target_area
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +136,7 @@ class MiniMaxEngine:
     label = SERVICE
     remote = True
     supports_seed = False
+    max_refs = 15  # MiniMax takes up to 16 pictures in one request
     available_models = (
         "MiniMax-H3-Image",
         "MiniMax-H3-Image-Highspeed",
@@ -174,14 +175,20 @@ class MiniMaxEngine:
         where = region_name(self.site) if self.site else "自动识别站点"
         return {"ready": True, "detail": f"{self.model}（{where}）"}
 
-    def request_body(self, image: Image.Image, prompt: str, model: str | None = None) -> dict[str, Any]:
+    def request_body(
+        self, image: Image.Image, prompt: str, model: str | None = None, refs: list[Image.Image] | None = None
+    ) -> dict[str, Any]:
         area = target_area(self.resolution)
         width, height = edit_size(*image.size, area=area)
         active_model = (model or self.model).strip() or self.model
         return {
             "model": active_model,
             "prompt": prompt,
-            "images": [{"image_url": data_uri(encode_jpeg(image, area))}],
+            # references are billed per input-image token, so they go at about half the area
+            "images": [
+                {"image_url": data_uri(encode_jpeg(img, a))}
+                for img, a in [(image, area), *((ref, REF_AREA) for ref in refs or [])]
+            ],
             "n": 1,
             "size": f"{width}x{height}",  # default would be 4K; keep the photo's ratio at ~1 MP
             "response_format": "b64_json",
@@ -241,12 +248,13 @@ class MiniMaxEngine:
         seed: int,
         progress: ProgressFn,
         model: str | None = None,
+        refs: list[Image.Image] | None = None,
     ) -> Image.Image:
         if not self.api_key:
             raise EngineError(missing_key(SERVICE, "MINIMAX_API_KEY"))
         assert self.client is not None
         active_model = (model or self.model).strip() or self.model
-        body = self.request_body(image, prompt, model=active_model)
+        body = self.request_body(image, prompt, model=active_model, refs=refs)
         progress(0.05, f"发送到 {SERVICE}（{active_model}）")
         async with ProgressRamp(progress, self.expected_seconds, "云端生成中"):
             resp = await self.post(body)

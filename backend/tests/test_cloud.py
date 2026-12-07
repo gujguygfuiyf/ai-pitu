@@ -174,7 +174,7 @@ def test_gemini_end_to_end_skips_thought_images(tmp_path, cloud):
         assert is_inverted(result_image(client, done).getpixel((10, 10)))  # not the red draft
 
     sent = state.received[-1]
-    assert sent["path"] == "gemini-nano-banana-2.1:generateContent"
+    assert sent["path"] == "gemini-3-pro-image:generateContent"
     assert sent["headers"]["x-goog-api-key"] == GOOD_KEY
     parts = sent["body"]["contents"][0]["parts"]
     assert parts[0]["inline_data"]["mime_type"] == "image/jpeg"

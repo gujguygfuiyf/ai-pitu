@@ -35,6 +35,8 @@ def engine_info(engine: EditEngine) -> dict[str, Any]:
         "label": getattr(engine, "label", engine.name),
         "remote": bool(getattr(engine, "remote", False)),
         "supports_seed": bool(getattr(engine, "supports_seed", True)),
+        # extra reference images the engine can take next to the photo being edited
+        "max_refs": int(getattr(engine, "max_refs", 0)),
     }
 
 

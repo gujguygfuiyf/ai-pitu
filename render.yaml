@@ -18,7 +18,7 @@ services:
       - key: MINIMAX_MODEL
         value: MiniMax-H3-Image
       - key: GEMINI_MODEL
-        value: gemini-nano-banana-2.1
+        value: gemini-3-pro-image
       - key: MINIMAX_API_KEY
         sync: false
       - key: GEMINI_API_KEY
