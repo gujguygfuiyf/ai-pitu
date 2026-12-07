@@ -8,7 +8,7 @@ const base = (size = 16): SVGProps<SVGSVGElement> => ({
   viewBox: '0 0 24 24',
   fill: 'none',
   stroke: 'currentColor',
-  strokeWidth: 1.75,
+  strokeWidth: 1.55,
   strokeLinecap: 'round',
   strokeLinejoin: 'round',
   'aria-hidden': true,
@@ -126,23 +126,6 @@ export function IconImage({ size = 15, ...props }: IconProps) {
   );
 }
 
-export function IconSun({ size = 15, ...props }: IconProps) {
-  return (
-    <svg {...base(size)} {...props}>
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-    </svg>
-  );
-}
-
-export function IconMoon({ size = 15, ...props }: IconProps) {
-  return (
-    <svg {...base(size)} {...props}>
-      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
-    </svg>
-  );
-}
-
 export function IconCheck({ size = 14, ...props }: IconProps) {
   return (
     <svg {...base(size)} {...props}>
@@ -185,15 +168,6 @@ export function IconChevronDown({ size = 14, ...props }: IconProps) {
   );
 }
 
-export function IconShield({ size = 15, ...props }: IconProps) {
-  return (
-    <svg {...base(size)} {...props}>
-      <path d="M12 3l7 3v5c0 5-3.1 8.6-7 10-3.9-1.4-7-5-7-10V6l7-3Z" />
-      <path d="m9.5 12 1.8 1.8 3.7-3.8" />
-    </svg>
-  );
-}
-
 export function IconFaceScan({ size = 15, ...props }: IconProps) {
   return (
     <svg {...base(size)} {...props}>
@@ -201,6 +175,50 @@ export function IconFaceScan({ size = 15, ...props }: IconProps) {
       <circle cx="9.5" cy="10" r="1" fill="currentColor" stroke="none" />
       <circle cx="14.5" cy="10" r="1" fill="currentColor" stroke="none" />
       <path d="M9.5 15a3.5 3.5 0 0 0 5 0" />
+    </svg>
+  );
+}
+
+export function IconReceipt({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M5 3v18l2.5-1.6L10 21l2-1.6L14 21l2.5-1.6L19 21V3H5Z" />
+      <path d="M8.5 8h7M8.5 12h7M8.5 16h4" />
+    </svg>
+  );
+}
+
+export function IconStamp({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M5 20h14" />
+      <path d="M6 16h12v2H6z" />
+      <path d="M10 16v-3.5c0-1.1-.9-2.2-1.4-3.3a3.6 3.6 0 0 1 6.8 0c-.5 1.1-1.4 2.2-1.4 3.3V16" />
+    </svg>
+  );
+}
+
+export function IconCopy({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+export function IconClose({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+  );
+}
+
+export function IconArrowRight({ size = 13, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
     </svg>
   );
 }

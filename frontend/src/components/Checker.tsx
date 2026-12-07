@@ -1,10 +1,12 @@
-// The 24 patches of a photographic colour checker, in chart order.
+// The 24 patches of a photographic colour checker, in chart order (warm archival calibration).
 const PATCHES = [
-  '#735244', '#c29682', '#627a9d', '#576c43', '#8580b1', '#67bdaa',
-  '#d67e2c', '#505ba6', '#c15a63', '#5e3c6c', '#9dbc40', '#e0a32e',
-  '#383d96', '#469449', '#af363c', '#e7c71f', '#bb5695', '#0885a1',
-  '#f3f3f2', '#c8c8c8', '#a0a0a0', '#7a7a79', '#555555', '#343434',
+  '#735244', '#C29682', '#627A9D', '#5A6E58', '#8580B1', '#67BDAA',
+  '#AF5835', '#505BA6', '#C15A63', '#5E3C6C', '#9DBC40', '#C9963B',
+  '#383D96', '#4E8251', '#9E3E36', '#D8BA3A', '#B25C86', '#397F8F',
+  '#FAF6F0', '#DDD4C6', '#B7ADA0', '#8A7D70', '#5B5046', '#2B241E',
 ];
+
+const MARK_PATCHES = ['#735244', '#C29682', '#AF5835', '#5A6E58', '#9A6B26', '#E5D9C7'];
 
 /** Progress shown as a calibrated 24-patch colour checker lighting up patch by patch. */
 export function CheckerProgress({ progress, label }: { progress: number; label: string }) {
@@ -34,11 +36,11 @@ export function CheckerProgress({ progress, label }: { progress: number; label: 
   );
 }
 
-/** Brand mark: the first six Macbeth ColorChecker patches. */
+/** Brand mark: six warm-toned archival swatch patches set in roasted espresso ink. */
 export function CheckerMark() {
   return (
     <span className="mark" aria-hidden="true">
-      {PATCHES.slice(0, 6).map((color) => (
+      {MARK_PATCHES.map((color) => (
         <span key={color} style={{ backgroundColor: color }} />
       ))}
     </span>

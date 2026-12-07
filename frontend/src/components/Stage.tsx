@@ -11,7 +11,7 @@ import {
 import { CheckerProgress } from './Checker';
 import { IconEye, IconSplitArrows, IconZoomIn, IconZoomOut } from './Icons';
 
-export type StageBackdrop = 'darkroom' | 'neutral' | 'lightbox';
+export type StageBackdrop = 'darkroom' | 'neutral' | 'paper';
 
 export type StageProcessing = {
   progress: number;
@@ -34,7 +34,7 @@ type Props = {
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 
-/** Calibrated studio canvas viewport with draggable split curtain, hold-to-peek, zoom/pan, and backdrop calibration. */
+/** Archival mounting stage with warm cotton mat / 18% grey / espresso darkroom calibration. */
 export function Stage({
   after,
   before,
@@ -70,11 +70,11 @@ export function Stage({
     const area = viewportRef.current;
     if (!area) return;
     const fit = () => {
-      const padX = 56;
-      const padY = 94;
+      const padX = 64;
+      const padY = 104;
       const w = Math.max(80, area.clientWidth - padX);
       const h = Math.max(80, area.clientHeight - padY);
-      const scale = Math.min(w / after.width, h / after.height, 1.6);
+      const scale = Math.min(w / after.width, h / after.height, 1.55);
       setBox({
         width: Math.max(1, Math.floor(after.width * scale)),
         height: Math.max(1, Math.floor(after.height * scale)),
@@ -98,18 +98,17 @@ export function Stage({
     setPeeking(false);
   }, [before]);
 
-  // Reset pan when zoomed back to fit.
   useEffect(() => {
     if (zoom <= 1) setPan({ x: 0, y: 0 });
   }, [zoom]);
 
-  // Hold Spacebar anywhere outside form inputs to peek at the original image.
+  // Hold Spacebar outside form inputs to peek at the original image.
   useEffect(() => {
     if (!hasBefore) return;
     const isTyping = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
     };
     const onDown = (e: globalThis.KeyboardEvent) => {
       if (e.code === 'Space' && !e.repeat && !isTyping(e.target)) {
@@ -180,10 +179,7 @@ export function Stage({
   };
 
   const adjustZoom = (delta: number) => {
-    setZoom((z) => {
-      const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z + delta)) * 100) / 100;
-      return next;
-    });
+    setZoom((z) => Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z + delta)) * 100) / 100);
   };
 
   const onWheel = (e: WheelEvent<HTMLDivElement>) => {
@@ -241,7 +237,7 @@ export function Stage({
               >
                 <span className="divider-hit" aria-hidden="true" />
                 <span className="divider-grip" aria-hidden="true">
-                  <IconSplitArrows size={15} />
+                  <IconSplitArrows size={14} />
                 </span>
               </div>
               <span className={`frame-tag frame-tag-left${split < 0.14 ? ' is-hidden' : ''}`}>{beforeLabel}</span>
@@ -261,7 +257,7 @@ export function Stage({
         <div className="stage-processing" role="status" aria-live="polite">
           <div className="stage-processing-card">
             <div className="stage-processing-head">
-              <span>AI 正在改图</span>
+              <span>暗房正在冲洗画面</span>
               <span className="stage-processing-pct">{Math.round(processing.progress * 100)}%</span>
             </div>
             <CheckerProgress progress={processing.progress} label="AI 改图进度" />
@@ -270,35 +266,35 @@ export function Stage({
         </div>
       )}
 
-      {/* Floating Calibrated Studio Utility HUD */}
+      {/* Floating Espresso Studio Capsule HUD */}
       <div className="stage-hud" role="toolbar" aria-label="画布视图控制">
-        <div className="backdrop-swatches" role="group" aria-label="背景明度校准">
+        <div className="backdrop-swatches" role="group" aria-label="装裱背景切换">
           <button
             id="btn-backdrop-darkroom"
             type="button"
             className="backdrop-swatch swatch-darkroom"
-            aria-label="暗房深灰背景"
+            aria-label="深棕暗房背景"
             aria-pressed={backdrop === 'darkroom'}
-            title="暗房深灰背景"
+            title="深棕暗房背景"
             onClick={() => onBackdropChange('darkroom')}
           />
           <button
             id="btn-backdrop-neutral"
             type="button"
             className="backdrop-swatch swatch-neutral"
-            aria-label="18% 中灰标准背景"
+            aria-label="18% 标准中灰背景"
             aria-pressed={backdrop === 'neutral'}
-            title="18% 标准中灰（色卡校准）"
+            title="18% 标准中灰（肤色校色）"
             onClick={() => onBackdropChange('neutral')}
           />
           <button
-            id="btn-backdrop-lightbox"
+            id="btn-backdrop-paper"
             type="button"
-            className="backdrop-swatch swatch-lightbox"
-            aria-label="浅灰灯箱背景"
-            aria-pressed={backdrop === 'lightbox'}
-            title="浅灰灯箱背景"
-            onClick={() => onBackdropChange('lightbox')}
+            className="backdrop-swatch swatch-paper"
+            aria-label="温润棉纸装裱背景"
+            aria-pressed={backdrop === 'paper'}
+            title="温润棉纸装裱"
+            onClick={() => onBackdropChange('paper')}
           />
         </div>
 
@@ -354,7 +350,7 @@ export function Stage({
           id="btn-zoom-out"
           type="button"
           className="hud-btn"
-          aria-label="缩小"
+          aria-label="缩小画布"
           disabled={zoom <= MIN_ZOOM}
           onClick={() => adjustZoom(-0.25)}
         >
@@ -376,7 +372,7 @@ export function Stage({
           id="btn-zoom-in"
           type="button"
           className="hud-btn"
-          aria-label="放大"
+          aria-label="放大画布"
           disabled={zoom >= MAX_ZOOM}
           onClick={() => adjustZoom(0.25)}
         >

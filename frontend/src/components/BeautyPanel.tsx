@@ -8,7 +8,7 @@ import {
   type BeautyKey,
   type BeautyParams,
 } from '../lib/beauty/params';
-import { IconAlert, IconCheck, IconFaceScan, IconLoader, IconReset, IconShield } from './Icons';
+import { IconAlert, IconCheck, IconFaceScan, IconLoader, IconReset } from './Icons';
 
 export type FaceStatus =
   | { kind: 'idle' }
@@ -28,57 +28,58 @@ type Props = {
 const NEEDS_FACE: BeautyKey[] = ['smooth', 'slim', 'eyes'];
 
 const PRESET_DESC: Record<string, string> = {
-  natural: '清透保质感',
-  refined: '精细轮廓光',
+  natural: '清透留肌理',
+  refined: '柔和轮廓光',
 };
 
-function FaceStatusBanner({ status, onRetry }: { status: FaceStatus; onRetry: () => void }) {
+function FaceSidenote({ status, onRetry }: { status: FaceStatus; onRetry: () => void }) {
   switch (status.kind) {
     case 'idle':
       return null;
     case 'detecting':
       return (
-        <div className="status-card" role="status">
+        <div className="sidenote" role="status">
           <IconLoader size={15} />
-          <div className="status-card-body">
-            <strong>正在识别人脸特征点…</strong>
-            <p>首次使用需加载约 4 MB 的本地 MediaPipe 模型。</p>
+          <div className="sidenote-body">
+            <p>
+              <strong>正在识别人脸特征点…</strong> 首次需加载约 4 MB 的本地模型。
+            </p>
           </div>
         </div>
       );
     case 'found':
       if (status.count === 0) {
         return (
-          <div className="status-card status-card-warn" role="status">
+          <div className="sidenote sidenote-warn" role="status">
             <IconAlert size={15} />
-            <div className="status-card-body">
-              <strong>未检测到清晰人脸</strong>
-              <p>磨皮、瘦脸、大眼需识别五官；美白、红润和清晰仍可实时调节。</p>
+            <div className="sidenote-body">
+              <p>
+                <strong>未识别到清晰人脸</strong> — 磨皮、瘦脸与大眼暂不可用；美白、红润与清晰仍可调节。
+              </p>
             </div>
           </div>
         );
       }
       return (
-        <div className="status-card status-card-ok" role="status">
+        <div className="sidenote sidenote-ok" role="status">
           <IconFaceScan size={15} />
-          <div className="status-card-body">
-            <strong>已识别 {status.count} 张人脸</strong>
+          <div className="sidenote-body">
             <p>
+              <strong>已识别 {status.count} 张人脸</strong> —{' '}
               {status.count > 2
-                ? '468 点关键点已对齐，瘦脸和大眼作用于画面中最大的两张脸。'
-                : '468 点皮肤蒙版与五官关键点已就绪，拖动滑杆实时预览。'}
+                ? '468 点蒙版已对齐，瘦脸与大眼作用于最大的两张脸。'
+                : '468 点皮肤蒙版已就绪，拖动滑杆实时对照。'}
             </p>
           </div>
         </div>
       );
     case 'error':
       return (
-        <div className="status-card status-card-bad" role="alert">
+        <div className="sidenote sidenote-bad" role="alert">
           <IconAlert size={15} />
-          <div className="status-card-body">
-            <strong>人脸识别失败</strong>
+          <div className="sidenote-body">
             <p>
-              {status.message}{' '}
+              <strong>人脸识别失败</strong> — {status.message}{' '}
               <button id="btn-retry-faces" type="button" className="btn-link" onClick={onRetry}>
                 重新识别
               </button>
@@ -93,11 +94,12 @@ export function BeautyPanel({ params, onChange, onApply, faceStatus, onRetryFace
   if (rendererError) {
     return (
       <div className="panel-body">
-        <div className="status-card status-card-bad" role="alert">
-          <IconAlert size={16} />
-          <div className="status-card-body">
-            <strong>WebGL 渲染器不可用</strong>
-            <p>{rendererError}</p>
+        <div className="sidenote sidenote-bad" role="alert">
+          <IconAlert size={15} />
+          <div className="sidenote-body">
+            <p>
+              <strong>WebGL 渲染器不可用</strong> — {rendererError}
+            </p>
           </div>
         </div>
       </div>
@@ -111,23 +113,23 @@ export function BeautyPanel({ params, onChange, onApply, faceStatus, onRetryFace
 
   const setParam = (key: BeautyKey, value: number) => onChange({ ...params, [key]: value });
 
-  const groups: { id: 'skin' | 'shape'; title: string }[] = [
-    { id: 'skin', title: '肤质与光感' },
-    { id: 'shape', title: '五官与轮廓' },
+  const groups: { id: 'skin' | 'shape'; no: string; title: string }[] = [
+    { id: 'skin', no: '01', title: '肤质与光感' },
+    { id: 'shape', no: '02', title: '五官与轮廓' },
   ];
 
   return (
     <div className="panel-body">
-      <FaceStatusBanner status={faceStatus} onRetry={onRetryFaces} />
+      <FaceSidenote status={faceStatus} onRetry={onRetryFaces} />
 
-      <div>
-        <div className="section-head" style={{ marginBottom: 8 }}>
-          <h2 className="section-title">快速预设</h2>
+      <div className="panel-section">
+        <div className="section-head">
+          <h2 className="section-title">配方预设</h2>
           {!zero && (
             <button
               id="btn-reset-presets"
               type="button"
-              className="section-action"
+              className="btn-link section-reset"
               onClick={() => onChange(ZERO_PARAMS)}
             >
               全部归零
@@ -163,7 +165,10 @@ export function BeautyPanel({ params, onChange, onApply, faceStatus, onRetryFace
 
       {groups.map((group) => (
         <fieldset key={group.id} className="slider-group">
-          <legend>{group.title}</legend>
+          <legend>
+            <span className="legend-no">{group.no}</span>
+            <span>{group.title}</span>
+          </legend>
           {SLIDERS.filter((s) => s.group === group.id).map(({ key, label }) => {
             const disabled = NEEDS_FACE.includes(key) && (noFace || faceUnknown);
             const value = params[key];
@@ -224,10 +229,7 @@ export function BeautyPanel({ params, onChange, onApply, faceStatus, onRetryFace
             <span>{modifiedCount > 0 ? `应用到照片（${modifiedCount} 项）` : '应用到照片'}</span>
           </button>
         </div>
-        <p className="footer-privacy">
-          <IconShield size={13} />
-          <span>美颜全程在浏览器本地计算，照片不会上传，应用后可在胶片栏随时回退。</span>
-        </p>
+        <p className="footer-note">美颜在浏览器本地实时演算，照片不上传；应用后自动记入暗房修图小票。</p>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { BeautyPanel, type FaceStatus } from './components/BeautyPanel';
 import { CheckerMark } from './components/Checker';
+import { DarkroomReceipt, type ReceiptEntry } from './components/DarkroomReceipt';
 import { DropZone, type SamplePortrait } from './components/DropZone';
 import { EditPanel, formatJobStatus, type EditRequest, type JobState } from './components/EditPanel';
 import { HistoryStrip } from './components/HistoryStrip';
@@ -10,16 +11,15 @@ import {
   IconChevronDown,
   IconDownload,
   IconImage,
-  IconMoon,
+  IconReceipt,
   IconRedo,
   IconSparkles,
-  IconSun,
   IconUndo,
   IconWand,
 } from './components/Icons';
 import { Stage, type StageBackdrop } from './components/Stage';
 import { getHealth, runEdit, type EngineOption, type Health } from './lib/api';
-import { ZERO_PARAMS, isZero, type BeautyParams } from './lib/beauty/params';
+import { SLIDERS, ZERO_PARAMS, isZero, type BeautyParams } from './lib/beauty/params';
 import { BeautyRenderer } from './lib/beauty/renderer';
 import { detectFaces } from './lib/faceDetector';
 import { pasteOriginalFaces } from './lib/facePaste';
@@ -31,6 +31,7 @@ type Version = {
   id: string;
   label: string;
   note?: string;
+  receiptMeta?: string;
   canvas: HTMLCanvasElement;
   thumb: string;
   parentId: string | null;
@@ -38,10 +39,8 @@ type Version = {
 };
 
 type Tab = 'beauty' | 'edit';
-type Theme = 'light' | 'dark';
 type ToastState = { text: string; kind: 'ok' | 'error' };
 
-// Fallback names; the backend normally sends its own `label`.
 const ENGINE_NAMES: Record<string, string> = {
   mock: '模拟模式',
   comfyui: '本机 ComfyUI',
@@ -52,18 +51,7 @@ const ENGINE_NAMES: Record<string, string> = {
   minimax: 'MiniMax',
 };
 
-const THEME_STORAGE_KEY = 'aipitu.theme';
 const ENGINE_STORAGE_KEY = 'aipitu.engine';
-
-function getInitialTheme(): Theme {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
-  } catch {
-    // ignore storage errors
-  }
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
 
 function getInitialEngine(): string {
   try {
@@ -74,21 +62,37 @@ function getInitialEngine(): string {
 }
 
 let counter = 0;
-function makeVersion(canvas: HTMLCanvasElement, label: string, parentId: string | null, note?: string): Version {
+function makeVersion(
+  canvas: HTMLCanvasElement,
+  label: string,
+  parentId: string | null,
+  note?: string,
+  receiptMeta?: string,
+): Version {
   counter += 1;
-  return { id: `v${counter}`, label, note, canvas, thumb: thumbnail(canvas), parentId };
+  return { id: `v${counter}`, label, note, receiptMeta, canvas, thumb: thumbnail(canvas), parentId };
+}
+
+function summarizeBeauty(p: BeautyParams): string {
+  return SLIDERS.filter(({ key }) => p[key] > 0)
+    .map(({ key, label }) => `${label} ${p[key]}`)
+    .join(' · ');
+}
+
+function makeTicketNo(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export default function App() {
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [selectedEngineId, setSelectedEngineId] = useState<string>(getInitialEngine);
   const [modelByEngine, setModelByEngine] = useState<Record<string, string>>({});
-  const [backdrop, setBackdrop] = useState<StageBackdrop>('neutral');
+  const [backdrop, setBackdrop] = useState<StageBackdrop>('paper');
   const [compareTarget, setCompareTarget] = useState<'parent' | 'original'>('parent');
   const [versions, setVersions] = useState<Version[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const [ticketNo, setTicketNo] = useState<string>(makeTicketNo);
   const [tab, setTab] = useState<Tab>('beauty');
   const [params, setParams] = useState<BeautyParams>(ZERO_PARAMS);
   const [faceError, setFaceError] = useState('');
@@ -97,6 +101,7 @@ export default function App() {
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [workspaceDragOver, setWorkspaceDragOver] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [job, setJob] = useState<JobState>({ kind: 'idle' });
@@ -116,15 +121,10 @@ export default function App() {
   const canUndo = currentIndex > 0;
   const canRedo = currentIndex >= 0 && currentIndex < versions.length - 1;
 
-  // ------------------------------------------------------------ theme
+  // Lock pure warm-paper aesthetic attribute on <html>
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // ignore
-    }
-  }, [theme]);
+    document.documentElement.dataset.genre = 'warm-paper';
+  }, []);
 
   // Close export popover on outside click / Escape
   useEffect(() => {
@@ -145,7 +145,6 @@ export default function App() {
     };
   }, [exportMenuOpen]);
 
-  // Smooth timer tick for stage processing veil
   useEffect(() => {
     if (job.kind !== 'running') return;
     setStageTick(Date.now());
@@ -259,6 +258,10 @@ export default function App() {
 
   useEffect(() => {
     if (!currentCanvas || tab !== 'beauty') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      rendererRef.current?.render(params);
+      return;
+    }
     const frame = requestAnimationFrame(() => rendererRef.current?.render(params));
     return () => cancelAnimationFrame(frame);
   }, [params, tab, currentCanvas, currentFaces]);
@@ -274,9 +277,10 @@ export default function App() {
     const renderer = rendererRef.current;
     if (!renderer || !current || isZero(params)) return;
     renderer.render(params);
-    addVersion(makeVersion(cloneCanvas(renderer.canvas), '美颜', current.id));
+    const summary = summarizeBeauty(params);
+    addVersion(makeVersion(cloneCanvas(renderer.canvas), '美颜', current.id, summary, 'WebGL 本地实时渲染'));
     setParams(ZERO_PARAMS);
-    setToast({ text: '已应用美颜并保存至版本胶片', kind: 'ok' });
+    setToast({ text: '已应用美颜并记入暗房小票', kind: 'ok' });
   };
 
   const switchTab = (next: Tab) => {
@@ -287,16 +291,18 @@ export default function App() {
 
   // ------------------------------------------------------------ loading photos
   const loadFile = useCallback(
-    async (file: Blob) => {
+    async (file: Blob, originNote?: string) => {
       if (versions.length > 1 && !window.confirm('更换照片会清空当前的编辑版本记录，确定继续吗？')) return;
       try {
         const canvas = await blobToCanvas(file);
         abortRef.current?.abort();
-        const v = makeVersion(canvas, '原图', null);
+        const v = makeVersion(canvas, '原图', null, originNote ?? '导入原始底片', `${canvas.width} × ${canvas.height} px`);
         setVersions([v]);
         setCurrentId(v.id);
+        setTicketNo(makeTicketNo());
         setParams(ZERO_PARAMS);
         setCompareTarget('parent');
+        setReceiptOpen(false);
         setJob({ kind: 'idle' });
         setLoadError(null);
       } catch (err) {
@@ -314,7 +320,7 @@ export default function App() {
         const resp = await fetch(sample.src);
         if (!resp.ok) throw new Error('示例照片加载失败');
         const blob = await resp.blob();
-        await loadFile(blob);
+        await loadFile(blob, `示例底片 · ${sample.label}`);
       } catch (err) {
         setLoadError(message(err));
         setToast({ text: message(err), kind: 'error' });
@@ -325,13 +331,25 @@ export default function App() {
     [loadFile],
   );
 
+  const returnToEntry = () => {
+    if (!current) return;
+    if (versions.length > 1 && !window.confirm('返回首页会清空当前的编辑版本记录，确定继续吗？')) return;
+    abortRef.current?.abort();
+    setVersions([]);
+    setCurrentId(null);
+    setParams(ZERO_PARAMS);
+    setReceiptOpen(false);
+    setExportMenuOpen(false);
+    setJob({ kind: 'idle' });
+  };
+
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'));
       const file = item?.getAsFile();
       if (file) {
         e.preventDefault();
-        void loadFile(file);
+        void loadFile(file, '剪贴板粘贴底片');
       }
     };
     document.addEventListener('paste', onPaste);
@@ -342,7 +360,7 @@ export default function App() {
     e.preventDefault();
     setWorkspaceDragOver(false);
     const file = e.dataTransfer.files[0];
-    if (file) void loadFile(file);
+    if (file) void loadFile(file, file.name);
   };
 
   // ------------------------------------------------------------ selectable engines
@@ -432,8 +450,13 @@ export default function App() {
           note = `锁定五官失败：${message(err)}`;
         }
       }
+      const metaParts = [
+        model || usedEngine?.model || usedEngine?.label,
+        lockFeatures ? '锁定五官' : '自由生成',
+        info.seed !== null ? `Seed ${info.seed}` : null,
+      ].filter(Boolean);
       const engineTag = usedEngine?.label ? `[${usedEngine.label}] ` : '';
-      const v = makeVersion(canvas, '改图', source.id, `${engineTag}${prompt}`);
+      const v = makeVersion(canvas, '改图', source.id, `${engineTag}${prompt}`, metaParts.join(' · '));
       if (faces) v.faces = faces;
       addVersion(v);
       setJob({ kind: 'done', seed: info.seed, note, engineLabel: usedEngine?.label });
@@ -457,6 +480,19 @@ export default function App() {
     downloadBlob(blob, `aipitu-${stamp}.${format}`);
     setToast({ text: format === 'png' ? '已导出无损 PNG 照片' : '已导出高清 JPG 照片', kind: 'ok' });
   };
+
+  const receiptEntries: ReceiptEntry[] = useMemo(
+    () =>
+      versions.map((v, i) => ({
+        id: v.id,
+        index: i + 1,
+        label: v.label,
+        detail: v.note ?? (i === 0 ? '原始底片' : '本地保存'),
+        meta: v.receiptMeta,
+        active: v.id === currentId,
+      })),
+    [versions, currentId],
+  );
 
   // ------------------------------------------------------------ render
   const anyReady = engines.some((e) => e.ready) || Boolean(health?.ready);
@@ -519,13 +555,29 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand">
-            <CheckerMark />
-            <div className="brand-text">
-              <span className="brand-name">AI P图</span>
-              <span className="brand-sub">STUDIO</span>
+          {current ? (
+            <button
+              id="btn-brand-home"
+              type="button"
+              className="brand brand-btn"
+              title="返回光桌首页"
+              onClick={returnToEntry}
+            >
+              <CheckerMark />
+              <span className="brand-text">
+                <span className="brand-name">AI P图</span>
+                <span className="brand-sub">Atelier</span>
+              </span>
+            </button>
+          ) : (
+            <div className="brand">
+              <CheckerMark />
+              <span className="brand-text">
+                <span className="brand-name">AI P图</span>
+                <span className="brand-sub">Atelier</span>
+              </span>
             </div>
-          </div>
+          )}
 
           {current && (
             <div className="photo-meta" aria-label="当前照片信息">
@@ -551,6 +603,9 @@ export default function App() {
                 <IconUndo size={14} />
                 <span>上一步</span>
               </button>
+              <span className="nav-slash" aria-hidden="true">
+                /
+              </span>
               <button
                 id="btn-redo"
                 type="button"
@@ -578,19 +633,26 @@ export default function App() {
             <span className="status-text">{backendText}</span>
           </button>
 
-          <button
-            id="btn-theme-toggle"
-            type="button"
-            className="btn-ghost btn-icon"
-            aria-label={theme === 'dark' ? '切换至浅色工作台' : '切换至深色暗房模式'}
-            title={theme === 'dark' ? '切换至浅色工作台' : '切换至深色暗房模式'}
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-          >
-            {theme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
-          </button>
-
           {current && (
             <>
+              <button
+                id="btn-receipt-toggle"
+                type="button"
+                className={`receipt-trigger${receiptOpen ? ' is-open' : ''}`}
+                aria-expanded={receiptOpen}
+                aria-controls="darkroom-receipt-drawer"
+                aria-label="展开暗房修图小票"
+                title="拉出本次暗房修图配方小票"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  setReceiptOpen((v) => !v);
+                }}
+              >
+                <IconReceipt size={15} />
+                <span className="btn-label-hide-sm">修图小票</span>
+                {(versions.length > 1 || !isZero(params)) && <span className="receipt-badge-dot" aria-hidden="true" />}
+              </button>
+
               <button
                 id="btn-replace-photo"
                 type="button"
@@ -599,7 +661,7 @@ export default function App() {
                 onClick={() => fileInput.current?.click()}
               >
                 <IconImage size={15} />
-                <span>换照片</span>
+                <span className="btn-label-hide-sm">换照片</span>
               </button>
 
               <div className="export-wrap" ref={exportWrapRef}>
@@ -609,7 +671,10 @@ export default function App() {
                   className="btn-primary"
                   aria-haspopup="menu"
                   aria-expanded={exportMenuOpen}
-                  onClick={() => setExportMenuOpen((v) => !v)}
+                  onClick={() => {
+                    setReceiptOpen(false);
+                    setExportMenuOpen((v) => !v);
+                  }}
                 >
                   <IconDownload size={15} />
                   <span>导出</span>
@@ -643,6 +708,20 @@ export default function App() {
             </>
           )}
         </div>
+
+        {current && (
+          <DarkroomReceipt
+            open={receiptOpen}
+            onClose={() => setReceiptOpen(false)}
+            ticketNo={ticketNo}
+            width={current.canvas.width}
+            height={current.canvas.height}
+            faceCount={Array.isArray(current.faces) ? current.faces.length : null}
+            liveParams={params}
+            entries={receiptEntries}
+            onCopySuccess={() => setToast({ text: '已复制暗房修图配方到剪贴板', kind: 'ok' })}
+          />
+        )}
       </header>
 
       {!current ? (
@@ -654,7 +733,7 @@ export default function App() {
         />
       ) : (
         <div className="workspace">
-          <h1 className="sr-only">AI P图 实时美颜与一句话改图工作室</h1>
+          <h1 className="sr-only">AI P图 Atelier 温润纸感人像精修工作台</h1>
           <main
             className="main-column"
             onDragOver={(e) => {
@@ -669,7 +748,7 @@ export default function App() {
             {stage}
             {workspaceDragOver && (
               <div className="stage-drag-overlay" aria-hidden="true">
-                松开鼠标即可载入新照片
+                松开手指，放入新的底片
               </div>
             )}
             <HistoryStrip
@@ -684,33 +763,31 @@ export default function App() {
           </main>
 
           <aside className="panel" aria-label="精修工具栏">
-            <div className="tabs-wrap">
-              <div className="tabs" role="tablist" aria-label="编辑模式">
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-beauty"
-                  className="tab-btn"
-                  aria-controls="panel-beauty"
-                  aria-selected={tab === 'beauty'}
-                  onClick={() => switchTab('beauty')}
-                >
-                  <IconSparkles size={14} />
-                  <span>实时美颜</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-edit"
-                  className="tab-btn"
-                  aria-controls="panel-edit"
-                  aria-selected={tab === 'edit'}
-                  onClick={() => switchTab('edit')}
-                >
-                  <IconWand size={14} />
-                  <span>一句话改图</span>
-                </button>
-              </div>
+            <div className="tabs" role="tablist" aria-label="编辑模式">
+              <button
+                type="button"
+                role="tab"
+                id="tab-beauty"
+                className="tab-btn"
+                aria-controls="panel-beauty"
+                aria-selected={tab === 'beauty'}
+                onClick={() => switchTab('beauty')}
+              >
+                <IconSparkles size={14} />
+                <span>实时美颜</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-edit"
+                className="tab-btn"
+                aria-controls="panel-edit"
+                aria-selected={tab === 'edit'}
+                onClick={() => switchTab('edit')}
+              >
+                <IconWand size={14} />
+                <span>一句话改图</span>
+              </button>
             </div>
 
             <section
@@ -764,7 +841,7 @@ export default function App() {
         hidden
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file) void loadFile(file);
+          if (file) void loadFile(file, file.name);
           e.target.value = '';
         }}
       />

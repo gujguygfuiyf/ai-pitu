@@ -47,10 +47,10 @@ const ENGINE_SUBTITLE: Record<string, string> = {
   minimax: '自然肤质 · 极速出图',
   gemini: '人物一致 · 多场景编辑',
   dashscope: '中文指令 · Qwen 图像',
-  fal: '开源模型 · 支持固定种子',
-  comfyui: '本机显存 · 隐私离线',
+  fal: '开源模型 · 固定种子',
+  comfyui: '本机显存 · 离线运行',
   diffusers: '服务器全精度推理',
-  mock: '界面调试模拟引擎',
+  mock: '调试模拟引擎',
 };
 
 const MODEL_HINT: Record<string, string> = {
@@ -67,7 +67,7 @@ export function formatJobStatus(job: JobInfo | null, startedAt: number, now = Da
   if (job.status === 'queued') {
     return job.position > 1 ? `排队中，前面还有 ${job.position - 1} 个任务` : `排队等待处理… ${seconds} 秒`;
   }
-  return `${job.message || '正在生成画面'} · 已用 ${seconds} 秒`;
+  return `${job.message || '正在冲洗画面'} · 已用 ${seconds} 秒`;
 }
 
 export function EditPanel({
@@ -102,7 +102,6 @@ export function EditPanel({
 
   const canSubmit = hasImage && activeReady && !running && prompt.trim().length > 0;
 
-  // Smooth 1-second clock tick while a generation job is running.
   useEffect(() => {
     if (!running) return;
     setTickNow(Date.now());
@@ -110,7 +109,6 @@ export function EditPanel({
     return () => clearInterval(id);
   }, [running]);
 
-  // Space around Latin service names only: "发给阿里云百炼处理" vs "发给 Google Gemini 处理".
   const service = `${/^[A-Za-z0-9]/.test(activeLabel) ? ' ' : ''}${activeLabel}${/[A-Za-z0-9.]$/.test(activeLabel) ? ' ' : ''}`;
 
   const submit = () => {
@@ -127,13 +125,13 @@ export function EditPanel({
 
   return (
     <div className="panel-body">
-      {/* Model / Engine Picker */}
+      {/* Hairline Model / Engine Selector */}
       {engines.length > 0 && (
-        <div className="model-picker">
+        <div className="panel-section">
           <div className="section-head">
-            <span className="section-title">改图模型</span>
-            <span className="note">
-              {engines.filter((e) => e.ready).length} / {engines.length} 个引擎就绪
+            <h2 className="section-title">改图模型</h2>
+            <span className="section-mono">
+              {engines.filter((e) => e.ready).length}/{engines.length} 就绪
             </span>
           </div>
 
@@ -198,39 +196,41 @@ export function EditPanel({
       )}
 
       {!activeReady && (
-        <div className="status-card status-card-warn" role="status">
-          <IconAlert size={16} />
-          <div className="status-card-body">
-            <strong>
-              {healthError
-                ? '改图后端尚未连接'
-                : selectedEngine
-                  ? `${selectedEngine.label} 尚未就绪`
-                  : '改图后端正在准备'}
-            </strong>
+        <div className="sidenote sidenote-warn" role="status">
+          <IconAlert size={15} />
+          <div className="sidenote-body">
+            <p>
+              <strong>
+                {healthError
+                  ? '改图后端尚未连接'
+                  : selectedEngine
+                    ? `${selectedEngine.label} 尚未就绪`
+                    : '改图后端正在准备'}
+              </strong>
+            </p>
             <p>{healthError ?? activeDetail}</p>
             {healthError && (
-              <p className="note">
+              <p>
                 在 <code className="note-mono">backend</code> 目录运行 <code className="note-mono">python run.py</code>
-                ，或在下方高级设置填写远程后端地址。
+                ，或在下方高级设置填写后端地址。
               </p>
             )}
-            <div>
+            <p>
               <button id="btn-recheck-backend" type="button" className="btn-link" onClick={onBackendChange}>
                 重新检测连接
               </button>
-            </div>
+            </p>
           </div>
         </div>
       )}
 
-      {/* Prompt Composer */}
-      <div className="composer">
+      {/* Prompt Sheet Composer */}
+      <div className="panel-section">
         <div className="section-head">
           <label className="section-title" htmlFor="prompt">
-            描述你想怎么改
+            改图手记
           </label>
-          <span className="note">自然语言描述即可</span>
+          <span className="section-hint">用一句话描述画面变化</span>
         </div>
         <div className="composer-box">
           <textarea
@@ -248,12 +248,7 @@ export function EditPanel({
           <div className="composer-meta">
             <span className="composer-count">{prompt.length} / 500</span>
             {prompt.length > 0 && !running && (
-              <button
-                id="btn-clear-prompt"
-                type="button"
-                className="composer-clear"
-                onClick={() => setPrompt('')}
-              >
+              <button id="btn-clear-prompt" type="button" className="btn-link composer-clear" onClick={() => setPrompt('')}>
                 清空
               </button>
             )}
@@ -261,11 +256,11 @@ export function EditPanel({
         </div>
       </div>
 
-      {/* Curated Prompt Suggestions */}
-      <div className="chips-block">
+      {/* Kraft Bookmark Prompt Suggestions */}
+      <div className="panel-section">
         <div className="section-head">
           <span className="section-title">常用指令灵感</span>
-          <span className="note">点击自动填入</span>
+          <span className="section-hint">点选自动填入</span>
         </div>
         <div className="chips" role="group" aria-label="常用指令">
           {SUGGESTIONS.map((s, idx) => (
@@ -289,15 +284,15 @@ export function EditPanel({
         </div>
       </div>
 
-      {/* Face Identity Lock Switch */}
-      <label className={`switch-card${lockFeatures ? ' is-on' : ''}`} htmlFor="toggle-lock-features">
+      {/* Hairline Face Identity Lock Switch */}
+      <label className={`switch-row${lockFeatures ? ' is-on' : ''}`} htmlFor="toggle-lock-features">
         <div className="switch-copy">
           <span className="switch-title">
             <IconLock size={13} />
             <span>锁定五官</span>
           </span>
           <span className="switch-desc">
-            改完后自动对齐光线并将原本面容羽化贴回，适合换背景与换装；改发型、加眼镜或转画风时建议关闭。
+            改完后自动对齐光线并羽化贴回原貌，适合换背景与换装；改发型、加眼镜或转画风时建议关闭。
           </span>
         </div>
         <span className="switch-control">
@@ -337,7 +332,7 @@ export function EditPanel({
         <div className="edit-cta-meta">
           <span>
             {activeReady && activeRemote
-              ? `照片将经后端发给${service}处理`
+              ? `照片将经服务端发给${service}处理`
               : activeReady
                 ? `当前引擎：${activeLabel}`
                 : '选择已就绪引擎或连接后端后可用'}
@@ -350,7 +345,7 @@ export function EditPanel({
       {job.kind === 'running' && (
         <div className="checker-card" aria-live="polite">
           <div className="checker-head">
-            <span>处理进度</span>
+            <span>冲洗进度</span>
             <span className="checker-pct">{Math.round((job.job?.progress ?? 0) * 100)}%</span>
           </div>
           <CheckerProgress progress={job.job?.progress ?? 0} label="改图进度" />
@@ -359,22 +354,25 @@ export function EditPanel({
       )}
 
       {job.kind === 'error' && (
-        <div className="status-card status-card-bad" role="alert">
-          <IconAlert size={16} />
-          <div className="status-card-body">
-            <strong>改图未完成</strong>
-            <p>{job.message}</p>
+        <div className="sidenote sidenote-bad" role="alert">
+          <IconAlert size={15} />
+          <div className="sidenote-body">
+            <p>
+              <strong>改图未完成</strong> — {job.message}
+            </p>
           </div>
         </div>
       )}
 
       {job.kind === 'done' && (
-        <div className="status-card status-card-ok" role="status">
-          <IconCheck size={16} />
-          <div className="status-card-body">
-            <strong>
-              {job.engineLabel ? `${job.engineLabel} 改图完成，已存入下方版本胶片` : '改图完成，已存入下方版本胶片'}
-            </strong>
+        <div className="sidenote sidenote-ok" role="status">
+          <IconCheck size={15} />
+          <div className="sidenote-body">
+            <p>
+              <strong>
+                {job.engineLabel ? `${job.engineLabel} 改图完成，已收入底片栏与修图小票` : '改图完成，已收入底片栏'}
+              </strong>
+            </p>
             {job.note && <p>{job.note}</p>}
             {job.seed !== null && (
               <div className="seed-pill">
