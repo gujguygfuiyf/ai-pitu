@@ -4,6 +4,7 @@ import { CheckerMark } from './components/Checker';
 import { DarkroomReceipt, type ReceiptEntry } from './components/DarkroomReceipt';
 import { DropZone, type SamplePortrait } from './components/DropZone';
 import { BasePicker } from './components/BasePicker';
+import { BillingModal } from './components/BillingModal';
 import { EditPanel, formatJobStatus, type EditRequest, type JobState } from './components/EditPanel';
 import { HistoryStrip } from './components/HistoryStrip';
 import {
@@ -16,10 +17,21 @@ import {
   IconRedo,
   IconSparkles,
   IconUndo,
+  IconWallet,
   IconWand,
 } from './components/Icons';
 import { Stage, type StageBackdrop } from './components/Stage';
-import { getHealth, getSuggestions, runEdit, type EngineOption, type Health, type SuggestResult } from './lib/api';
+import {
+  ApiError,
+  getBillingMe,
+  getHealth,
+  getSuggestions,
+  runEdit,
+  type BillingState,
+  type EngineOption,
+  type Health,
+  type SuggestResult,
+} from './lib/api';
 import { SLIDERS, ZERO_PARAMS, isZero, type BeautyParams } from './lib/beauty/params';
 import { BeautyRenderer } from './lib/beauty/renderer';
 import { detectFaces } from './lib/faceDetector';
@@ -112,6 +124,10 @@ export default function App() {
   const [workspaceDragOver, setWorkspaceDragOver] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [billing, setBilling] = useState<BillingState | null>(null);
+  const [billingOpen, setBillingOpen] = useState(false);
+  const [billingReason, setBillingReason] = useState<string | null>(null);
+  const [watchOrderNo, setWatchOrderNo] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [job, setJob] = useState<JobState>({ kind: 'idle' });
@@ -137,6 +153,31 @@ export default function App() {
   // Lock pure warm-paper aesthetic attribute on <html>
   useEffect(() => {
     document.documentElement.dataset.genre = 'warm-paper';
+  }, []);
+
+  // Detect Alipay return_url redirect and trigger server-side polling (never trusts URL params to grant credits).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const returnedOrder = params.get('out_trade_no')?.trim() || '';
+    const isPayReturn = params.get('pay_return') === '1' || returnedOrder.startsWith('AP');
+    if (isPayReturn && returnedOrder) {
+      setWatchOrderNo(returnedOrder);
+      setBillingReason(null);
+      setBillingOpen(true);
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+  }, []);
+
+  const openBilling = useCallback((reason?: string) => {
+    setExportMenuOpen(false);
+    setReceiptOpen(false);
+    setBillingReason(reason ?? null);
+    setBillingOpen(true);
+  }, []);
+
+  const notify = useCallback((text: string, kind: 'ok' | 'error' = 'ok') => {
+    setToast({ text, kind });
   }, []);
 
   // Close export popover on outside click / Escape
@@ -166,21 +207,39 @@ export default function App() {
   }, [job.kind]);
 
   // ------------------------------------------------------------ backend
+  const refreshBilling = useCallback(async (): Promise<BillingState | null> => {
+    try {
+      const data = await getBillingMe();
+      setBilling(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const refreshHealth = useCallback(async () => {
     try {
-      setHealth(await getHealth());
+      const h = await getHealth();
+      setHealth(h);
       setHealthError(null);
+      if (h.billing?.enabled) {
+        setBilling((prev) => {
+          if (prev === null) void refreshBilling();
+          return prev;
+        });
+      }
     } catch (err) {
       setHealth(null);
       setHealthError(message(err));
     }
-  }, []);
+  }, [refreshBilling]);
 
   useEffect(() => {
     void refreshHealth();
+    void refreshBilling();
     const timer = setInterval(refreshHealth, 8000);
     return () => clearInterval(timer);
-  }, [refreshHealth]);
+  }, [refreshHealth, refreshBilling]);
 
   useEffect(() => {
     if (!toast) return;
@@ -443,6 +502,10 @@ export default function App() {
   // With more than one version, ask which one to edit before starting.
   const requestEdit = (r: EditRequest) => {
     if (!current) return;
+    if (billing?.enabled && billing.credits <= 0) {
+      openBilling('AI 改图次数不足，请先通过支付宝购买次数包（单次 ¥0.99 起）。');
+      return;
+    }
     if (versions.length > 1) setPendingEdit(r);
     else void startEdit(r, current, []);
   };
@@ -472,7 +535,12 @@ export default function App() {
         upload,
         prompt,
         seed,
-        (j) => setJob((s) => (s.kind === 'running' ? { ...s, job: j } : s)),
+        (j) => {
+          setJob((s) => (s.kind === 'running' ? { ...s, job: j } : s));
+          if (typeof j.remaining_credits === 'number') {
+            setBilling((prev) => (prev ? { ...prev, credits: j.remaining_credits! } : prev));
+          }
+        },
         controller.signal,
         engine,
         model,
@@ -517,10 +585,17 @@ export default function App() {
       setJob({ kind: 'done', seed: info.seed, note, engineLabel: usedEngine?.label });
       setToast({ text: usedEngine ? `${usedEngine.label} 改图已完成` : 'AI 改图已完成', kind: 'ok' });
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') setJob({ kind: 'idle' });
-      else setJob({ kind: 'error', message: message(err) });
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setJob({ kind: 'idle' });
+      } else if (err instanceof ApiError && err.status === 402) {
+        setJob({ kind: 'idle' });
+        openBilling(err.message);
+      } else {
+        setJob({ kind: 'error', message: message(err) });
+      }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+      if (billing?.enabled) void refreshBilling();
     }
   };
 
@@ -682,11 +757,28 @@ export default function App() {
             type="button"
             className={`status-btn status-${backendState}`}
             title={healthError ?? health?.detail ?? '点击刷新改图后端状态'}
-            onClick={() => void refreshHealth()}
+            onClick={() => {
+              void refreshHealth();
+              void refreshBilling();
+            }}
           >
             <span className="status-dot" aria-hidden="true" />
             <span className="status-text">{backendText}</span>
           </button>
+
+          {billing?.enabled && (
+            <button
+              id="btn-credits"
+              type="button"
+              className={`credits-btn${billing.credits <= 0 ? ' is-empty' : ''}`}
+              title="查看 AI 改图次数余额、订单记录或使用支付宝充值"
+              onClick={() => openBilling()}
+            >
+              <IconWallet size={14} />
+              <span className="credits-count">{billing.credits} 次</span>
+              <span className="credits-cta btn-label-hide-sm">充值</span>
+            </button>
+          )}
 
           {current && (
             <>
@@ -879,10 +971,15 @@ export default function App() {
                 onSelectModel={handleSelectModel}
                 hasImage={Boolean(current)}
                 ideas={currentIdeas}
+                billing={billing}
+                onOpenBilling={openBilling}
                 job={job}
                 onSubmit={requestEdit}
                 onCancel={() => abortRef.current?.abort()}
-                onBackendChange={() => void refreshHealth()}
+                onBackendChange={() => {
+                  void refreshHealth();
+                  void refreshBilling();
+                }}
               />
             </section>
           </aside>
@@ -906,6 +1003,20 @@ export default function App() {
           }}
         />
       )}
+
+      <BillingModal
+        open={billingOpen}
+        billing={billing}
+        watchOrderNo={watchOrderNo}
+        reason={billingReason}
+        onClose={() => {
+          setBillingOpen(false);
+          setBillingReason(null);
+        }}
+        onClearWatchOrder={() => setWatchOrderNo(null)}
+        onRefreshBilling={refreshBilling}
+        onNotify={notify}
+      />
 
       <input
         ref={fileInput}

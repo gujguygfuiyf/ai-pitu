@@ -15,6 +15,13 @@ export type EngineOption = {
 /** Other versions sent along with the photo being edited, named by filmstrip number. */
 export type EditRefs = { baseLabel: string; refs: { blob: Blob; label: string }[] };
 
+export type BillingSummary = {
+  enabled: boolean;
+  alipay_ready: boolean;
+  sandbox: boolean;
+  detail: string;
+};
+
 export type Health = {
   ok: boolean;
   engine: string;
@@ -30,6 +37,7 @@ export type Health = {
   supports_seed?: boolean;
   /** All engines configured on this backend that the user can choose between. */
   engines?: EngineOption[];
+  billing?: BillingSummary;
 };
 
 export type JobInfo = {
@@ -44,10 +52,82 @@ export type JobInfo = {
   seed: number | null;
   elapsed: number;
   error?: string;
+  refunded?: boolean;
+  remaining_credits?: number;
   result_url?: string;
   width?: number;
   height?: number;
 };
+
+export type CreditPack = {
+  id: string;
+  name: string;
+  subtitle: string;
+  credits: number;
+  amount_fen: number;
+  amount_yuan: string;
+  unit_yuan: string;
+  badge: string;
+};
+
+export type PayOrder = {
+  out_trade_no: string;
+  pack_id: string;
+  subject: string;
+  credits: number;
+  amount_fen: number;
+  amount_yuan: string;
+  status: 'pending' | 'paid' | 'closed' | 'failed';
+  granted: boolean;
+  paid_source: 'notify' | 'query' | null;
+  trade_no?: string | null;
+  created_at: number;
+  paid_at: number | null;
+};
+
+export type BillingState = {
+  enabled: boolean;
+  alipay_ready: boolean;
+  alipay_detail: string;
+  sandbox: boolean;
+  credits: number;
+  total_purchased: number;
+  total_used: number;
+  recovery_code: string;
+  free_credits: number;
+  packs: CreditPack[];
+  orders: PayOrder[];
+};
+
+export type PagePayForm = {
+  action: string;
+  method: 'POST';
+  fields: Record<string, string>;
+};
+
+export type CreateOrderResponse = {
+  order: PayOrder;
+  form: PagePayForm;
+  form_url: string;
+  sandbox: boolean;
+};
+
+export type OrderStatusResponse = {
+  order: PayOrder;
+  owned: boolean;
+  account_credits: number | null;
+  query_state: string;
+  query_detail: string;
+};
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 const STORAGE_KEY = 'aipitu.apiBase';
 
@@ -74,8 +154,12 @@ export function setApiBase(value: string): void {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let resp: Response;
+  const base = getApiBase();
   try {
-    resp = await fetch(`${getApiBase()}${path}`, init);
+    resp = await fetch(`${base}${path}`, {
+      credentials: base ? 'include' : 'same-origin',
+      ...init,
+    });
   } catch {
     throw new Error('连不上后端。确认后端已经启动，地址填写正确。');
   }
@@ -87,13 +171,66 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // not JSON
     }
-    throw new Error(detail);
+    throw new ApiError(detail, resp.status);
   }
   return resp.json() as Promise<T>;
 }
 
 export function getHealth(): Promise<Health> {
   return request<Health>('/api/health');
+}
+
+export function getBillingMe(): Promise<BillingState> {
+  return request<BillingState>('/api/billing/me');
+}
+
+export function restoreBillingAccount(recoveryCode: string): Promise<{
+  ok: boolean;
+  credits: number;
+  total_purchased: number;
+  total_used: number;
+  recovery_code: string;
+  orders: PayOrder[];
+}> {
+  return request('/api/billing/restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ recovery_code: recoveryCode }),
+  });
+}
+
+export function createPayOrder(packId: string): Promise<CreateOrderResponse> {
+  return request<CreateOrderResponse>('/api/pay/orders', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack_id: packId }),
+  });
+}
+
+export function getPayOrderStatus(outTradeNo: string, sync = true): Promise<OrderStatusResponse> {
+  const qs = sync ? '?sync=true' : '?sync=false';
+  return request<OrderStatusResponse>(`/api/pay/orders/${encodeURIComponent(outTradeNo)}${qs}`);
+}
+
+/** Submit a signed `alipay.trade.page.pay` payload via real HTML POST form (PC & mobile Web). */
+export function submitAlipayPostForm(payForm: PagePayForm): void {
+  if (!/^https?:\/\//i.test(payForm.action)) {
+    throw new Error('无效的支付宝收银台地址');
+  }
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = payForm.action;
+  form.acceptCharset = 'utf-8';
+  form.style.display = 'none';
+  for (const [name, value] of Object.entries(payForm.fields)) {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = name;
+    input.value = value;
+    form.appendChild(input);
+  }
+  document.body.appendChild(form);
+  form.submit();
 }
 
 export function submitEdit(
@@ -141,7 +278,10 @@ export function getJob(id: string): Promise<JobInfo> {
 }
 
 export async function fetchResult(job: JobInfo): Promise<Blob> {
-  const resp = await fetch(`${getApiBase()}${job.result_url}`);
+  const base = getApiBase();
+  const resp = await fetch(`${base}${job.result_url}`, {
+    credentials: base ? 'include' : 'same-origin',
+  });
   if (!resp.ok) throw new Error(`下载结果失败（HTTP ${resp.status}）`);
   return resp.blob();
 }
@@ -174,6 +314,9 @@ export async function runEdit(
       if (++failures >= 5) throw err;
     }
   }
-  if (job.status === 'error') throw new Error(job.error || '改图失败');
+  if (job.status === 'error') {
+    const baseMsg = job.error || '改图失败';
+    throw new Error(job.refunded ? `${baseMsg}（已自动退回 1 次改图额度）` : baseMsg);
+  }
   return { job, blob: await fetchResult(job) };
 }

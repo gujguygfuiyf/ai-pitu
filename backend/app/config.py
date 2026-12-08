@@ -101,6 +101,24 @@ class Settings:
     minimax_api_key: str
     minimax_model: str
     minimax_base_url: str
+    # billing & Alipay Web Payment (alipay.trade.page.pay)
+    billing_enabled: bool = False
+    billing_db_path: Path = BACKEND_DIR / "data" / "aipitu.db"
+    free_credits: int = 0
+    session_secret: str = ""
+    app_base_url: str = ""
+    alipay_app_id: str = ""
+    alipay_private_key: str = ""
+    alipay_private_key_file: str = ""
+    alipay_key_type: str = "PKCS8"
+    alipay_public_key: str = ""
+    alipay_public_key_file: str = ""
+    alipay_gateway: str = ""
+    alipay_sandbox: bool = False
+    alipay_notify_url: str = ""
+    alipay_return_url: str = ""
+    alipay_seller_id: str = ""
+    alipay_timeout: float = 15.0
 
 
 LIGHTNING_REPO = "lightx2v/Qwen-Image-Edit-2511-Lightning"
@@ -108,7 +126,16 @@ LIGHTNING_FILE = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 
 
 def load_settings() -> Settings:
-    load_dotenv(BACKEND_DIR / ".env")
+    # Real process env vars always win; otherwise load production/local overrides before .env.
+    for candidate in (
+        BACKEND_DIR / ".env.production.local",
+        PROJECT_DIR / ".env.production.local",
+        BACKEND_DIR / ".env.local",
+        PROJECT_DIR / ".env.local",
+        BACKEND_DIR / ".env",
+        PROJECT_DIR / ".env",
+    ):
+        load_dotenv(candidate)
 
     preset = _str("DIFFUSERS_PRESET", "lightning").lower()
     if preset == "lightning":
@@ -122,10 +149,19 @@ def load_settings() -> Settings:
     if not workflow.is_absolute():
         workflow = (BACKEND_DIR / workflow).resolve()
 
+    db_path = Path(_str("BILLING_DB_PATH", str(BACKEND_DIR / "data" / "aipitu.db")))
+    if not db_path.is_absolute():
+        db_path = (BACKEND_DIR / db_path).resolve()
+
     origins = tuple(o.strip() for o in _str("CORS_ORIGINS", "*").split(",") if o.strip())
     extra_engines = tuple(
         dict.fromkeys(e.strip().lower() for e in _str("EXTRA_ENGINES", "").split(",") if e.strip())
     )
+
+    alipay_app_id = _str("ALIPAY_APP_ID", "")
+    explicit_billing = _optional_bool("BILLING_ENABLED")
+    billing_enabled = explicit_billing if explicit_billing is not None else bool(alipay_app_id)
+    alipay_sandbox = bool(_optional_bool("ALIPAY_SANDBOX"))
 
     return Settings(
         engine=_str("ENGINE", "mock").lower(),
@@ -170,4 +206,21 @@ def load_settings() -> Settings:
         minimax_api_key=_str("MINIMAX_API_KEY", ""),
         minimax_model=_str("MINIMAX_MODEL", "MiniMax-H3-Image"),
         minimax_base_url=_str("MINIMAX_BASE_URL", ""),  # empty: find the key's site automatically
+        billing_enabled=billing_enabled,
+        billing_db_path=db_path,
+        free_credits=max(0, _int("FREE_CREDITS", 0)),
+        session_secret=_str("SESSION_SECRET", ""),
+        app_base_url=_str("APP_BASE_URL", "").rstrip("/"),
+        alipay_app_id=alipay_app_id,
+        alipay_private_key=_str("ALIPAY_PRIVATE_KEY", ""),
+        alipay_private_key_file=_str("ALIPAY_PRIVATE_KEY_FILE", ""),
+        alipay_key_type=_str("ALIPAY_KEY_TYPE", "PKCS8").upper(),
+        alipay_public_key=_str("ALIPAY_PUBLIC_KEY", ""),
+        alipay_public_key_file=_str("ALIPAY_PUBLIC_KEY_FILE", ""),
+        alipay_gateway=_str("ALIPAY_GATEWAY", "").rstrip("/"),
+        alipay_sandbox=alipay_sandbox,
+        alipay_notify_url=_str("ALIPAY_NOTIFY_URL", ""),
+        alipay_return_url=_str("ALIPAY_RETURN_URL", ""),
+        alipay_seller_id=_str("ALIPAY_SELLER_ID", ""),
+        alipay_timeout=_float("ALIPAY_TIMEOUT", 15.0),
     )

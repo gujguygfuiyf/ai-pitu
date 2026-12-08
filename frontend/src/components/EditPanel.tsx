@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { EngineOption, Health, JobInfo, Suggestion, SuggestResult } from '../lib/api';
+import type { BillingState, EngineOption, Health, JobInfo, Suggestion, SuggestResult } from '../lib/api';
 import { getApiBase, setApiBase } from '../lib/api';
 import { CheckerProgress } from './Checker';
-import { IconAlert, IconCheck, IconChevronDown, IconLock, IconSparkles, IconWand } from './Icons';
+import { IconAlert, IconCheck, IconChevronDown, IconLock, IconSparkles, IconWallet, IconWand } from './Icons';
 
 export type EditRequest = {
   prompt: string;
@@ -29,6 +29,8 @@ type Props = {
   hasImage: boolean;
   /** Ideas for the current photo: null while they load (or with no photo). */
   ideas: SuggestResult | null;
+  billing: BillingState | null;
+  onOpenBilling: (reason?: string) => void;
   job: JobState;
   onSubmit: (request: EditRequest) => void;
   onCancel: () => void;
@@ -82,6 +84,8 @@ export function EditPanel({
   onSelectModel,
   hasImage,
   ideas,
+  billing,
+  onOpenBilling,
   job,
   onSubmit,
   onCancel,
@@ -106,8 +110,10 @@ export function EditPanel({
   const fromModel = ideas?.source === 'gemini';
   const chips = fromModel ? ideas.suggestions : SUGGESTIONS;
   const ideasLoading = hasImage && ideas === null;
+  const billingEnabled = Boolean(billing?.enabled);
+  const outOfCredits = billingEnabled && (billing?.credits ?? 0) <= 0;
 
-  const canSubmit = hasImage && activeReady && !running && prompt.trim().length > 0;
+  const canSubmit = hasImage && activeReady && !running && (outOfCredits || prompt.trim().length > 0);
 
   useEffect(() => {
     if (!running) return;
@@ -120,6 +126,10 @@ export function EditPanel({
 
   const submit = () => {
     if (!canSubmit) return;
+    if (outOfCredits) {
+      onOpenBilling('一句话 AI 改图每次消耗 1 次（失败自动退回），请先通过支付宝购买次数包。');
+      return;
+    }
     const seed = seedText.trim() === '' || !seedWorks ? undefined : Number(seedText);
     onSubmit({
       prompt: prompt.trim(),
@@ -322,9 +332,38 @@ export function EditPanel({
 
       {/* Primary Action */}
       <div className="edit-cta-wrap">
+        {billingEnabled && (
+          <div className={`edit-credit-bar${outOfCredits ? ' is-empty' : ''}`}>
+            <span className="edit-credit-copy">
+              <IconWallet size={13} />
+              <span>
+                改图余额 <strong>{billing?.credits ?? 0} 次</strong> · 每次扣 1 次（失败自动退）
+              </span>
+            </span>
+            <button
+              id="btn-edit-topup"
+              type="button"
+              className="btn-link"
+              onClick={() => onOpenBilling()}
+            >
+              支付宝充值
+            </button>
+          </div>
+        )}
         {running ? (
           <button id="btn-cancel-edit" type="button" className="btn-danger-soft edit-cta-btn" onClick={onCancel}>
             停止等待
+          </button>
+        ) : outOfCredits ? (
+          <button
+            id="btn-submit-edit"
+            type="button"
+            className="btn-primary edit-cta-btn"
+            disabled={!hasImage || !activeReady}
+            onClick={submit}
+          >
+            <IconWallet size={15} />
+            <span>支付宝购买改图次数（¥0.99 起）</span>
           </button>
         ) : (
           <button

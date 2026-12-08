@@ -1,0 +1,16 @@
+# Append this block to /etc/caddy/Caddyfile on 9.205.31.168, then run:
+#   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+# Caddy will automatically issue & renew a Let's Encrypt HTTPS certificate.
+
+aipitu.9-205-31-168.sslip.io {
+	encode zstd gzip
+
+	request_body {
+		max_size 25MB
+	}
+
+	reverse_proxy 127.0.0.1:8765 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+}

@@ -222,3 +222,25 @@ export function IconArrowRight({ size = 13, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function IconWallet({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z" />
+      <path d="M16 12h4" />
+      <circle cx="16" cy="12" r="0.8" fill="currentColor" stroke="none" />
+      <path d="M4 9h16" />
+    </svg>
+  );
+}
+
+export function IconRefresh({ size = 13, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M21 12a9 9 0 0 0-15.5-6.3L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 15.5 6.3L21 16" />
+      <path d="M16 16h5v5" />
+    </svg>
+  );
+}

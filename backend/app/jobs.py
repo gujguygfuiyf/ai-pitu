@@ -10,6 +10,7 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from PIL import Image
@@ -28,6 +29,9 @@ class Job:
     engine: str = ""
     model: str | None = None
     refs: list[Image.Image] = field(default_factory=list)
+    account_id: str = ""
+    charged: bool = False
+    refunded: bool = False
     status: str = "queued"  # queued | running | done | error
     progress: float = 0.0
     message: str = "排队中"
@@ -53,6 +57,8 @@ class Job:
         }
         if self.status == "error":
             data["error"] = self.error
+            if self.refunded:
+                data["refunded"] = True
         if self.status == "done" and self.result_size:
             data["result_url"] = f"/api/jobs/{self.id}/result"
             data["width"], data["height"] = self.result_size
@@ -65,6 +71,7 @@ class JobManager:
         engines: EditEngine | dict[str, EditEngine],
         default_engine: str | None = None,
         keep: int = 30,
+        on_error: Callable[[Job], bool] | None = None,
     ) -> None:
         if isinstance(engines, dict):
             self.engines = engines
@@ -74,6 +81,7 @@ class JobManager:
             self.default_engine = default_engine or engines.name
         self.engine = self.engines[self.default_engine]
         self.keep = keep
+        self._on_error = on_error
         self.jobs: OrderedDict[str, Job] = OrderedDict()
         self.queue: asyncio.Queue[Job] = asyncio.Queue()
         self._worker: asyncio.Task | None = None
@@ -97,19 +105,25 @@ class JobManager:
         engine: str | None = None,
         model: str | None = None,
         refs: list[Image.Image] | None = None,
+        *,
+        job_id: str | None = None,
+        account_id: str = "",
+        charged: bool = False,
     ) -> Job:
         engine_id = (engine or self.default_engine).strip().lower()
         if engine_id not in self.engines:
             raise KeyError(engine_id)
         chosen_model = (model or "").strip() or None
         job = Job(
-            id=uuid.uuid4().hex,
+            id=job_id or uuid.uuid4().hex,
             prompt=prompt,
             seed=seed,
             image=image,
             engine=engine_id,
             model=chosen_model,
             refs=list(refs or []),
+            account_id=account_id,
+            charged=charged,
         )
         self.jobs[job.id] = job
         self.queue.put_nowait(job)
@@ -184,6 +198,11 @@ class JobManager:
             log.exception("edit job %s failed", job.id)
             job.status, job.error, job.message = "error", f"{type(exc).__name__}: {exc}", "失败"
         finally:
+            if job.status == "error" and job.charged and self._on_error is not None:
+                try:
+                    job.refunded = bool(self._on_error(job))
+                except Exception:
+                    log.exception("failed to refund credit for job %s", job.id)
             job.finished_at = time.time()
             job.image = None  # free memory
             job.refs = []
